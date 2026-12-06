@@ -1,0 +1,31 @@
+# Production, on a server that already runs Caddy (e.g. next to the CS calendar).
+# This app has NO Caddy of its own: the shared Caddy forwards https://<domain>/<path> to it
+# over the shared Docker network "web". See docs/HOSTING.md.
+#   1. docker network create web        (once per server; ignore "already exists")
+#   2. copy .env.example to .env and set BASE_URL and APP_SLUG
+#   3. docker compose up -d --build
+services:
+  # Named "server", not "app": on the shared "web" network, the name "app" would clash with the
+  # calendar's own service, which Caddy reaches as app:3000.
+  server:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TRUST_PROXY: "true"
+    volumes:
+      - ./data:/data          # the whole database lives here -> back up / move this folder
+    expose:
+      - "3000"
+    networks:
+      web:
+        # The name Caddy uses to reach this app (reverse_proxy <APP_SLUG>:3000). Unique per app.
+        aliases: ["${APP_SLUG:?set APP_SLUG in .env}"]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+networks:
+  web:
+    external: true

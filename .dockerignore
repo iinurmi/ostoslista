@@ -1,0 +1,10 @@
+.git
+.github
+data
+test
+docs
+.env
+.env.*
+.claude
+*.md
+scripts

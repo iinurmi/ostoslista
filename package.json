@@ -1,0 +1,22 @@
+{
+  "name": "small-app-template",
+  "version": "0.1.0",
+  "description": "Template for small, private, self-hosted web apps for a few people. Zero dependencies.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env.local --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "create-admin": "node --disable-warning=ExperimentalWarning src/cli.js create-admin",
+    "set-password": "node --disable-warning=ExperimentalWarning src/cli.js set-password",
+    "seed-demo": "node --disable-warning=ExperimentalWarning src/cli.js seed-demo",
+    "backup": "node --disable-warning=ExperimentalWarning src/cli.js backup",
+    "docker:test": "bash scripts/docker-smoke-test.sh",
+    "docker:local": "docker compose -f docker-compose.local.yml up --build"
+  },
+  "license": "MIT"
+}
