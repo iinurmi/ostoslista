@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-06
+
 ### Changed
 - **The list works like a notes app.** Type on the "+ List item" line at the bottom and press Enter; the item goes under its heading and you can type the next one straight away. No Add button.
 - Tap an item's text to edit it in place (e.g. change `maito` to `2 maito`). Empty the line to delete it, or tap ×.
