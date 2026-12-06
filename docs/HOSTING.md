@@ -135,3 +135,7 @@ docker compose start server
 ## Without the shared Caddy
 
 To run an app on a server of its own, copy the `caddy` service and `deploy/Caddyfile` from the CS calendar repo into this app's `docker-compose.yml`. Ask Claude to do it.
+
+## Planned: Caddy out of the calendar
+
+Today the shared Caddy lives inside the calendar. A saved plan for giving it its own folder (`/opt/caddy`) is in [plans/move-caddy-out-of-calendar.md](plans/move-caddy-out-of-calendar.md). Not done yet.
