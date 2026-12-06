@@ -119,42 +119,65 @@ input[type=text], input[type=password], select {
 .seg button { flex: 1; border: 0; background: none; border-radius: 8px; padding: 8px 6px; min-height: 38px; font-weight: 600; color: var(--muted); }
 .seg button.active { background: var(--panel2); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
 
-.addform { display: flex; gap: 8px; margin-bottom: 12px; position: sticky; top: calc(49px + env(safe-area-inset-top)); z-index: 4; background: var(--bg); padding: 6px 0; }
-.addform input { flex: 1; }
-
-.groups { padding: 2px 12px 4px; }
+/* The list: one card, small headings, every item an editable line (like a notes app) */
+.listcard { padding: 2px 12px; }
 .group + .group { border-top: 1px solid var(--line); }
-.group.card { padding: 6px 12px 4px; }
-.grouphead { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--accent); margin: 10px 0 0; }
-.group.unknown { border-color: #6b5a2a; }
+.group { transition: background .15s; }
+.grouphead {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--accent); margin: 10px 0 0;
+}
+.group.unknown .grouphead { color: #fcd34d; }
 .cart .grouphead { color: var(--muted); }
+.hint.empty-list { padding: 14px 0 4px; margin: 0; }
 .donebar { margin: 4px 0 16px; }
 .btn.wide { flex: 1; min-height: 48px; }
 
 .items { list-style: none; margin: 0; padding: 0; }
-.item { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); }
-.item:first-child { border-top: 0; }
+.item { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 46px; }
+.item + .item { border-top: 1px solid rgba(45, 53, 64, .6); }
 .item.flash { animation: flash 1.2s ease-out; }
 @keyframes flash { from { background: rgba(245, 165, 36, .25); } to { background: transparent; } }
 .item .check {
-  flex: none; width: 34px; height: 34px; border-radius: 9px; border: 2px solid var(--line); background: var(--bg);
+  flex: none; width: 30px; height: 30px; border-radius: 8px; border: 2px solid var(--muted); background: transparent;
   display: flex; align-items: center; justify-content: center; font-weight: 800; color: var(--yes);
 }
 .item.done .check { border-color: var(--yes); background: var(--yes-bg); }
-.item .text {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere;
-  background: none; border: 0; text-align: left; padding: 10px 0; font-size: 16px;
+.line, input[type=text].line {
+  flex: 1; width: auto; min-width: 0; min-height: 0; background: none; border: 0; border-radius: 0; outline: 0; color: var(--text);
+  font: inherit; font-size: 16px; padding: 10px 0; overflow-wrap: anywhere;
 }
-.item .text.static { padding: 8px 0; font-size: 15px; }
-.item.done .text { color: var(--muted); text-decoration: line-through; }
-.qty { flex: none; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
-.suggest { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: -8px 0 8px 44px; font-size: 13px; color: #fcd34d; }
+.line::placeholder { color: var(--muted); }
+.item.editing { background: var(--panel2); margin: 0 -8px; padding: 0 8px; border-radius: 8px; }
+.item.done .line { color: var(--muted); text-decoration: line-through; }
+.del { display: none; flex: none; background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 6px 8px; }
+.item.editing .del { display: block; }
+.handle {
+  flex: none; width: 22px; align-self: stretch; background: none; border: 0; padding: 0; color: var(--muted);
+  font-size: 18px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; opacity: .7;
+}
+.handle.small { width: 28px; height: 24px; font-size: 15px; }
+.newrow { border-top: 1px solid rgba(45, 53, 64, .6); cursor: text; }
+.newrow .plus { flex: none; width: 30px; margin-left: 30px; text-align: center; font-size: 22px; color: var(--muted); }
+.suggest { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: -6px 0 8px 68px; font-size: 13px; color: #fcd34d; }
 
-.editor { flex-basis: 100%; background: var(--bg); border: 1px dashed var(--accent); border-radius: 10px; padding: 8px 10px 10px; margin-bottom: 10px; }
-.editor select { margin-bottom: 4px; }
-.editor .row { margin-top: 10px; }
+/* Dragging */
+.ghost {
+  position: fixed; z-index: 20; pointer-events: none; opacity: .95; background: var(--panel2);
+  border: 1px solid var(--accent); border-radius: 8px; padding: 0 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+.dragging { opacity: .3; }
+.drop-into { border-radius: 8px; background: rgba(245, 165, 36, .12); box-shadow: inset 0 0 0 2px var(--accent); }
+.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
+body.is-dragging { user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+
+.picker { flex-basis: 100%; background: var(--bg); border: 1px dashed var(--accent); border-radius: 10px; padding: 4px 10px 10px; margin-bottom: 10px; }
+.picker .row { margin-top: 8px; }
 
 /* History */
+.item .text.static { flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 15px; }
+.qty { flex: none; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--panel2); border: 1px solid var(--line); }
 .trip { padding: 0; overflow: hidden; }
 .triphead { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: none; border: 0; padding: 12px; text-align: left; }
 .tripplace { font-weight: 700; }
@@ -181,3 +204,4 @@ input[type=text], input[type=password], select {
 .word { display: inline-flex; align-items: center; gap: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 99px; padding: 2px 4px 2px 10px; font-size: 13px; }
 .word.learned { border-color: var(--accent); }
 .word .x { background: none; border: 0; color: var(--muted); padding: 2px 6px; font-size: 15px; line-height: 1; }
+.listcard.plain .newrow .plus { margin-left: 0; }

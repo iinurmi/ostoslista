@@ -306,14 +306,21 @@ export function createApp({ db, config }) {
     return { item: itemView(addItem(list, parsed.text, qty, m.id)) };
   });
 
-  // Edit an item: text, qty, checked, or category_id (null = Muut). A new category is remembered for the word.
+  // Edit an item: line (as typed), text, qty, checked, or category_id (null = Muut). A new category is remembered for the word.
   route('PATCH', '/api/items/:id', (ctx) => {
     const m = requireMember(ctx);
     const it = getItem(ctx.params.id);
     const list = getList(it.list_id);
     const b = ctx.body;
+    // `line` is the item as typed ("2 maito"): it sets both text and qty.
+    if (b.line !== undefined) {
+      if (b.text !== undefined || b.qty !== undefined) throw bad('send line, or text/qty, not both');
+      const parsed = parseItemInput(b.line);
+      b.text = parsed.text;
+      b.qty = parsed.qty ?? '';
+    }
     if (['text', 'qty', 'checked', 'category_id'].every((k) => b[k] === undefined)) {
-      throw bad('text, qty, checked or category_id is required');
+      throw bad('line, text, qty, checked or category_id is required');
     }
     if (b.checked !== undefined && typeof b.checked !== 'boolean') throw bad('checked must be true/false');
     if (b.category_id !== undefined && b.category_id !== null) {

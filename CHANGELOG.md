@@ -12,6 +12,12 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+### Changed
+- **The list works like a notes app.** Type on the "+ List item" line at the bottom and press Enter; the item goes under its heading and you can type the next one straight away. No Add button.
+- Tap an item's text to edit it in place (e.g. change `maito` to `2 maito`). Empty the line to delete it, or tap ×.
+- **Drag items** by the ⠿ handle onto another heading: the app remembers that word for next time. Tap ⠿ to pick any heading from a list instead.
+- **Admins can drag headings** (⠿ next to the heading) to change the current store's walking order right on the list.
+
 ## [0.2.0] – 2026-12-06
 
 ### Added

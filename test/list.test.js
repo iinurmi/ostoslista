@@ -76,6 +76,12 @@ test('typos get a category and a suggestion; editing the text re-sorts', async (
   assert.equal(moved.category_id, cat('Kermat'));
   assert.equal((await patch(it.id, { qty: '1 l' })).json.item.qty, '1 l');
   assert.equal((await patch(it.id, { qty: '' })).json.item.qty, null);
+  // editing the whole typed line, like in a notes app
+  const line = (await patch(it.id, { line: '3 brie' })).json.item;
+  assert.deepEqual([line.text, line.qty, line.category_id], ['brie', '3', cat('Juustot')]);
+  assert.equal((await patch(it.id, { line: 'brie' })).json.item.qty, null);
+  assert.equal((await patch(it.id, { line: '' })).status, 400);
+  assert.equal((await patch(it.id, { line: 'x', text: 'y' })).status, 400);
 });
 
 test('moving an item to a category teaches the word for next time', async () => {

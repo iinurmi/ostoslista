@@ -223,20 +223,6 @@ async function homeView() {
   await fetchList();
   const list = currentList();
 
-  const input = h('input', { type: 'text', placeholder: 'Add item, e.g. "2 maito"', maxlength: 120, required: true,
-    autocomplete: 'off', autocapitalize: 'none', enterkeyhint: 'done', 'aria-label': 'New item' });
-  const add = h('form', { class: 'addform', onsubmit: run(async () => {
-    const text = input.value;
-    if (!text.trim()) return;
-    input.value = '';
-    try {
-      const r = await api('POST', `/api/lists/${S.listId}/items`, { text });
-      S.flash = r.item.id;
-    } catch (e) { input.value = text; throw e; }
-    await fetchList();
-    drawList();
-  }) }, input, h('button', { class: 'btn primary', type: 'submit' }, 'Add'));
-
   const stores = list.sorted && S.stores.length ? h('div', { class: 'storebar' },
     h('span', { class: 'storelabel', text: 'Shopping at' }),
     h('div', { class: 'seg' }, S.stores.map((st) => h('button', {
@@ -248,129 +234,286 @@ async function homeView() {
       }),
     }, st.name)))) : null;
 
-  return h('div', {}, listChips(render), stores, add, h('div', { id: 'listSlot' }, listBody()));
+  // The "+ List item" line at the bottom, like a notes app: type, press Enter, type the next one.
+  const newLine = h('input', { type: 'text', class: 'line', id: 'newLine', placeholder: 'List item', maxlength: 120,
+    autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterkeyhint: 'enter', 'aria-label': 'New item' });
+  newLine.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addLine(newLine, true); }
+  });
+  newLine.addEventListener('blur', () => addLine(newLine, false));
+  // Phones open the keyboard after focus; bring the line above it once the keyboard is up.
+  newLine.addEventListener('focus', () => setTimeout(() => keepLineVisible(newLine), 350));
+
+  return h('div', {}, listChips(render), stores,
+    h('div', { class: 'card listcard' + (list.sorted ? '' : ' plain') },
+      h('div', { id: 'openSlot' }, openBody()),
+      h('div', { class: 'item newrow', onclick: () => newLine.focus() }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), newLine)),
+    h('div', { id: 'cartSlot' }, cartBody()));
 }
 
+async function addLine(input, keepFocus) {
+  const text = input.value;
+  if (!text.trim()) return;
+  input.value = '';
+  try {
+    const r = await api('POST', `/api/lists/${S.listId}/items`, { text });
+    S.flash = r.item.id;
+  } catch (e) {
+    if (!input.value) input.value = text;
+    return toast(e.message, true);
+  }
+  await fetchList();
+  drawList();
+  if (keepFocus && document.activeElement !== input) input.focus({ preventScroll: true });
+}
+
+/**
+ * Redraws the list. While you are typing on the "+ List item" line, the line stays exactly where it
+ * was on the screen (new items appear above it), and never hides behind the phone keyboard.
+ */
 function drawList() {
-  const slot = $('listSlot');
-  if (slot) slot.replaceChildren(...listBody());
+  const line = $('newLine');
+  const typing = line && document.activeElement === line;
+  const before = typing ? line.getBoundingClientRect().top : 0;
+  $('openSlot')?.replaceChildren(...openBody());
+  $('cartSlot')?.replaceChildren(...cartBody());
+  S.flash = null;
+  if (typing) {
+    window.scrollBy(0, line.getBoundingClientRect().top - before);
+    keepLineVisible(line);
+  }
 }
 
-function listBody() {
+function keepLineVisible(line) {
+  const vv = window.visualViewport;
+  const r = line.getBoundingClientRect();
+  // With the keyboard open, only the visual viewport is visible. Without it, the bottom tab bar covers ~70px.
+  const keyboardOpen = vv && vv.height < window.innerHeight - 100;
+  const bottom = keyboardOpen ? vv.offsetTop + vv.height - 12 : window.innerHeight - 80;
+  const top = (vv ? vv.offsetTop : 0) + 70; // below the sticky header
+  if (r.bottom > bottom) window.scrollBy(0, r.bottom - bottom);
+  else if (r.top < top) window.scrollBy(0, r.top - top);
+}
+
+/** Open items, grouped under small headings ("Muut" first). */
+function openBody() {
   const { list, groups, checked } = S.data;
-  const out = [];
-  if (!groups.length && !checked.length) {
-    out.push(h('p', { class: 'hint center', text: 'The list is empty. Add the first item above.' }));
+  if (!groups.length) {
+    return [h('p', { class: 'hint empty-list', text: checked.length ? 'Everything is in the cart.' : 'Empty list. Type below and press Enter.' })];
   }
-  // "Muut" gets its own highlighted box; the sorted groups share one box with small sub-headings.
-  const sortedBox = h('div', { class: 'card groups' });
-  for (const g of groups) {
+  const canSortHeadings = list.sorted && S.me.role === 'admin' && list.store_id;
+  return groups.map((g) => {
     const unknown = g.categoryId === null && list.sorted;
-    const section = h('section', { class: 'group' + (unknown ? ' card unknown' : '') },
-      g.name ? h('h3', { class: 'grouphead', text: g.name }) : null,
-      unknown ? h('p', { class: 'hint small', text: 'Not sorted yet. Tap an item to move it to the right place; it will be remembered.' }) : null,
-      h('ul', { class: 'items' }, g.items.map((it) => itemRow(it))));
-    if (unknown) out.push(section);
-    else sortedBox.append(section);
-  }
-  if (sortedBox.childNodes.length) out.push(sortedBox);
-  if (checked.length) {
-    const place = list.sorted ? storeName(list.store_id) : null;
-    out.push(h('section', { class: 'card groups cart' },
-      h('section', { class: 'group' }, h('h3', { class: 'grouphead', text: `In the cart (${checked.length})` }),
-        h('ul', { class: 'items' }, checked.map((it) => itemRow(it))))),
+    const section = h('section', { class: 'group' + (unknown ? ' unknown' : ''), 'data-cat': g.categoryId ?? '' });
+    if (g.name) {
+      const head = h('h3', { class: 'grouphead' }, h('span', { text: g.name }));
+      if (canSortHeadings && !unknown) {
+        const grip = h('button', { class: 'handle small', 'aria-label': `Move heading ${g.name}`, title: 'Drag to change the walking order' }, '⠿');
+        head.append(grip);
+        dragFrom(grip, section, { kind: 'heading', categoryId: g.categoryId });
+      }
+      section.append(head);
+    }
+    if (unknown) section.append(h('p', { class: 'hint small', text: 'Drag ⠿ to the right heading, or tap ⠿ to choose. It will be remembered.' }));
+    section.append(h('ul', { class: 'items' }, g.items.map((it) => itemRow(it))));
+    return section;
+  });
+}
+
+function cartBody() {
+  const { list, checked } = S.data;
+  if (!checked.length) return [];
+  const place = list.sorted ? storeName(list.store_id) : null;
+  return [
+    h('section', { class: 'card listcard cart' },
+      h('h3', { class: 'grouphead', text: `In the cart (${checked.length})` }),
+      h('ul', { class: 'items' }, checked.map((it) => itemRow(it)))),
     h('div', { class: 'row donebar' },
       confirmButton(place ? `Shopping done at ${place}` : 'Shopping done', `Save ${checked.length} to history?`, 'btn primary wide', run(async () => {
         const r = await api('POST', `/api/lists/${S.listId}/done`);
         toast(`Saved: ${r.trip.count} items at ${r.trip.place} ✓`);
         await fetchList();
         drawList();
-      }))));
-  }
-  S.flash = null;
-  return out;
+      }))),
+  ];
 }
 
+const lineOf = (it) => (it.qty ? `${it.qty} ${it.text}` : it.text);
+async function refresh() { await fetchList(); drawList(); }
+
+/** One row: drag handle, checkbox, and the item as an editable line (like a notes app). */
 function itemRow(it) {
-  const li = h('li', { class: 'item' + (it.checked ? ' done' : '') + (S.flash === it.id ? ' flash' : '') });
-  const toggle = run(async () => {
+  const li = h('li', { class: 'item' + (it.checked ? ' done' : '') + (S.flash === it.id ? ' flash' : ''), 'data-id': it.id });
+  const sorted = S.data.list.sorted;
+  if (!it.checked && sorted) {
+    const grip = h('button', { class: 'handle', 'aria-label': `Move ${it.text} to another heading`, title: 'Drag to another heading, or tap to choose' }, '⠿');
+    li.append(grip);
+    dragFrom(grip, li, { kind: 'item', item: it });
+  }
+  li.append(h('button', { class: 'check', 'aria-label': it.checked ? `Put ${it.text} back` : `Got ${it.text}`, onclick: run(async () => {
     li.classList.toggle('done'); // feels instant in the shop; the server answer redraws it
     await api('PATCH', `/api/items/${it.id}`, { checked: !it.checked });
-    await fetchList();
-    drawList();
+    await refresh();
+  }) }, it.checked ? '✓' : ''));
+
+  if (it.checked) {
+    li.append(h('span', { class: 'line static', text: lineOf(it) }));
+    return li;
+  }
+  const original = lineOf(it);
+  const input = h('input', { type: 'text', class: 'line', value: original, maxlength: 120, autocomplete: 'off', autocapitalize: 'none',
+    autocorrect: 'off', spellcheck: false, enterkeyhint: 'done', 'aria-label': `Item ${it.text}` });
+  let deleting = false;
+  const del = h('button', { class: 'del', 'aria-label': `Delete ${it.text}`, tabindex: '-1' }, '×');
+  del.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the focus, so blur doesn't save first
+  del.addEventListener('click', run(async () => { deleting = true; await api('DELETE', `/api/items/${it.id}`); S.editing = null; await refresh(); }));
+  input.addEventListener('focus', () => { S.editing = it.id; li.classList.add('editing'); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); $('newLine')?.focus(); }
+    if (e.key === 'Escape') { input.value = original; input.blur(); }
   });
-  li.append(
-    h('button', { class: 'check', 'aria-label': it.checked ? `Put ${it.text} back` : `Got ${it.text}`, onclick: toggle }, it.checked ? '✓' : ''),
-    h('button', { class: 'text', onclick: () => openEditor(it, li), 'aria-label': `Edit ${it.text}` },
-      h('span', { text: it.text }), it.qty ? h('span', { class: 'qty', text: it.qty }) : null),
-  );
-  if (it.suggestion && !it.checked) {
+  input.addEventListener('blur', run(async () => {
+    li.classList.remove('editing');
+    S.editing = null;
+    if (deleting) return;
+    const value = input.value.trim();
+    if (value === original) return;
+    if (!value) await api('DELETE', `/api/items/${it.id}`); // emptying a line removes it, like in a notes app
+    else await api('PATCH', `/api/items/${it.id}`, { line: value });
+    await refresh();
+  }));
+  li.append(input, del);
+  if (it.suggestion) {
     li.append(h('div', { class: 'suggest' },
       h('span', { text: `Did you mean “${it.suggestion}”?` }),
       h('button', { class: 'btn small', onclick: run(async () => {
         await api('PATCH', `/api/items/${it.id}`, { text: it.suggestion });
-        await fetchList();
-        drawList();
+        await refresh();
       }) }, 'Fix')));
   }
-  if (S.editing === it.id) setTimeout(() => openEditor(it, li, true), 0);
   return li;
 }
 
-/** Edit panel under an item: name, amount, category (moving teaches the word), delete. */
-function openEditor(it, li, reopen = false) {
-  const old = li.querySelector('.editor');
-  if (old && !reopen) { old.remove(); S.editing = null; return; }
-  if (old) return;
-  document.querySelectorAll('.editor').forEach((e) => e.remove());
-  S.editing = it.id;
-  const list = S.data.list;
-  const text = h('input', { type: 'text', value: it.text, maxlength: 120, required: true, autocomplete: 'off', 'aria-label': 'Name' });
-  const qty = h('input', { type: 'text', value: it.qty || '', maxlength: 20, placeholder: 'e.g. 2 or 1 kg', autocomplete: 'off', 'aria-label': 'Amount' });
-  let cat = null;
-  if (list.sorted) {
-    const order = storeOrderCategories();
-    cat = h('select', { 'aria-label': 'Category' },
-      h('option', { value: '' }, 'Muut (not sorted)'),
-      order.map((c) => h('option', { value: c.id, selected: c.id === it.category_id }, c.name)));
-  }
-  const close = () => { S.editing = null; ed.remove(); };
-  const ed = h('form', { class: 'editor', onsubmit: run(async () => {
-    const body = {};
-    if (text.value.trim() !== it.text) body.text = text.value;
-    if ((qty.value.trim() || null) !== (it.qty || null)) body.qty = qty.value;
-    const newCat = cat ? (cat.value ? Number(cat.value) : null) : undefined;
-    if (cat && newCat !== it.category_id) body.category_id = newCat;
-    if (Object.keys(body).length) {
-      await api('PATCH', `/api/items/${it.id}`, body);
-      if (body.category_id) toast(`Remembered: ${(body.text || it.text).trim()} → ${cat.selectedOptions[0].textContent} ✓`);
-    }
-    S.editing = null;
-    await fetchList();
-    drawList();
-  }) },
-    h('div', { class: 'grid2' }, h('div', {}, h('label', { text: 'Name' }), text), h('div', {}, h('label', { text: 'Amount' }), qty)),
-    cat ? h('div', {}, h('label', { text: 'Category (moving it here is remembered)' }), cat) : null,
-    h('div', { class: 'row' },
-      h('button', { class: 'btn primary', type: 'submit' }, 'Save'),
-      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
-      h('span', { class: 'spacer' }),
-      confirmButton('Delete', 'Delete?', 'btn danger', run(async () => {
-        await api('DELETE', `/api/items/${it.id}`);
-        S.editing = null;
-        await fetchList();
-        drawList();
-      }))));
-  li.append(ed);
-}
-
-/** Categories in the walking order of the list's current store (for the "move to" picker). */
+/** Categories in the walking order of the list's current store. */
 function storeOrderCategories() {
   const order = S.data.order || [];
-  if (!order.length) return S.categories;
   const byId = new Map(S.categories.map((c) => [c.id, c]));
   const out = order.map((id) => byId.get(id)).filter(Boolean);
   return [...out, ...S.categories.filter((c) => !order.includes(c.id))];
+}
+
+async function moveItem(it, categoryId, label) {
+  await api('PATCH', `/api/items/${it.id}`, { category_id: categoryId });
+  if (categoryId !== null) toast(`Remembered: ${it.text} → ${label} ✓`);
+  await refresh();
+}
+
+/** Tapping the handle: choose a heading from all categories (also ones not on the list now). */
+function openPicker(it, li) {
+  document.querySelectorAll('.picker').forEach((p) => p.remove());
+  const sel = h('select', { 'aria-label': `Heading for ${it.text}` },
+    h('option', { value: '', selected: it.category_id === null }, 'Muut (not sorted)'),
+    storeOrderCategories().map((c) => h('option', { value: c.id, selected: c.id === it.category_id }, c.name)));
+  const close = () => { S.editing = null; box.remove(); };
+  const box = h('div', { class: 'picker' }, h('label', { text: `Move “${it.text}” to` }), sel,
+    h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, 'Cancel')));
+  sel.addEventListener('change', run(async () => {
+    S.editing = null;
+    await moveItem(it, sel.value ? Number(sel.value) : null, sel.selectedOptions[0].textContent);
+  }));
+  S.editing = it.id; // pause the auto-refresh while choosing
+  li.append(box);
+  sel.focus();
+}
+
+/**
+ * Drag with a handle (mouse or finger). Items can be dropped on another heading's group;
+ * headings (admins) can be dropped before/after another heading. A tap without moving opens the picker.
+ */
+function dragFrom(handle, source, what) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const rect = source.getBoundingClientRect();
+    const offsetY = e.clientY - rect.top;
+    let ghost = null;
+    let target = null;
+    let after = false;
+    let lastY = e.clientY;
+    let scrollTimer = null;
+    S.editing = S.editing ?? 'drag';
+
+    const clearMark = () => document.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
+    const findTarget = (x, y) => {
+      clearMark();
+      const el = document.elementFromPoint(x, y)?.closest('.group');
+      target = null;
+      if (!el || !$('openSlot').contains(el)) return;
+      if (what.kind === 'item') {
+        if (el === source.closest('.group')) return;
+        target = el;
+        el.classList.add('drop-into');
+      } else {
+        if (el === source || el.dataset.cat === '') return;
+        const r = el.getBoundingClientRect();
+        after = y > r.top + r.height / 2;
+        target = el;
+        el.classList.add(after ? 'drop-after' : 'drop-before');
+      }
+    };
+    const move = (ev) => {
+      lastY = ev.clientY;
+      if (!ghost) {
+        if (Math.abs(ev.clientY - e.clientY) < 6 && Math.abs(ev.clientX - e.clientX) < 6) return;
+        ghost = source.cloneNode(true);
+        ghost.classList.add('ghost');
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.left = `${rect.left}px`;
+        document.body.append(ghost);
+        source.classList.add('dragging');
+        document.body.classList.add('is-dragging');
+        // Scroll the page when dragging near the top or bottom edge.
+        scrollTimer = setInterval(() => {
+          const edge = 90;
+          if (lastY < edge) window.scrollBy(0, -12);
+          else if (lastY > window.innerHeight - edge - 60) window.scrollBy(0, 12);
+        }, 16);
+      }
+      ghost.style.top = `${ev.clientY - offsetY}px`;
+      findTarget(ev.clientX, ev.clientY);
+    };
+    const end = run(async (ev) => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      clearInterval(scrollTimer);
+      clearMark();
+      if (S.editing === 'drag') S.editing = null;
+      if (!ghost) { // a tap
+        if (what.kind === 'item' && ev.type === 'pointerup') openPicker(what.item, source);
+        return;
+      }
+      ghost.remove();
+      source.classList.remove('dragging');
+      document.body.classList.remove('is-dragging');
+      if (!target) return;
+      const cat = target.dataset.cat === '' ? null : Number(target.dataset.cat);
+      if (what.kind === 'item') {
+        await moveItem(what.item, cat, target.querySelector('.grouphead span')?.textContent || 'Muut');
+      } else {
+        const order = storeOrderCategories().map((c) => c.id).filter((id) => id !== what.categoryId);
+        const i = order.indexOf(cat);
+        order.splice(after ? i + 1 : i, 0, what.categoryId);
+        await api('PATCH', `/api/admin/stores/${S.data.list.store_id}`, { order });
+        toast(`Walking order saved for ${storeName(S.data.list.store_id)} ✓`);
+        await refresh();
+      }
+    });
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  });
 }
 
 // ---------- history ----------
