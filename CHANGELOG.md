@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-06
+
 ### Added
 - **The shopping list (first version).** Tabs *Groceries* and *Apteekki*. Type an item (e.g. `2 maito`) and it lands under the right sub-heading, in Prisma's walking order. Switch to S-market and the list re-sorts.
 - The app recognises about 550 common Finnish grocery words, compound words (`briejuusto` → Juustot), endings (`maitoa`, `banaaneja`) and typos (`maitko` → "Did you mean maito?").
