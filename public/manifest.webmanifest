@@ -1,6 +1,6 @@
 {
-  "name": "Our app",
-  "short_name": "App",
+  "name": "Ostoslista",
+  "short_name": "Ostoslista",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#11151c",

@@ -9,7 +9,10 @@ import {
   DUMMY_HASH, SESSION_COOKIE, SESSION_DAYS, hash, newToken, normalizePassword, parseCookies, rateLimiter,
   sessionCookie, verifyPassword,
 } from './auth.js';
-import { HttpError, bad, cleanItemText, cleanName, isValidTimezone, sortItems, todayIn } from './logic.js';
+import {
+  HttpError, bad, categorize, cleanCategoryName, cleanItemText, cleanName, cleanQty, cleanText, groupItems, isValidTimezone,
+  normalizeText, parseItemInput, todayIn, validateOrder,
+} from './logic.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // Whitelist of static files: no path traversal possible. Add new files in public/ here.
@@ -180,51 +183,252 @@ export function createApp({ db, config }) {
     return { link: createLink(m.id) };
   });
 
-  // ---------- EXAMPLE FEATURE: a shared list ----------
-  // Every logged-in member can see and change every item (it's shared). Replace with your own feature,
-  // and keep the pattern: validate in logic.js, check access with requireMember/requireAdmin, test it.
-  const itemRow = (id) => q('SELECT id, text, done, created_by, created_at, updated_at FROM items WHERE id = ?').get(id);
+  // ---------- shopping list ----------
+  // Every logged-in member can see and change every list (they are shared). Admins edit the
+  // categories, stores, words and tabs. Validation and matching live in logic.js.
+  const keywordMap = () => new Map(q('SELECT word, category_id FROM keywords').all().map((k) => [k.word, k.category_id]));
+  const categoryMap = () => new Map(q('SELECT id, name FROM categories').all().map((c) => [c.id, c.name]));
+  const storeOrder = (storeId) =>
+    q('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position').all(storeId).map((r) => r.category_id);
+  const getList = (id) => {
+    const l = q('SELECT id, name, position, sorted, store_id FROM lists WHERE id = ?').get(Number(id));
+    if (!l) throw new HttpError(404, 'list not found');
+    return l;
+  };
   const getItem = (id) => {
-    const it = itemRow(Number(id));
+    const it = q('SELECT * FROM list_items WHERE id = ?').get(Number(id));
     if (!it) throw new HttpError(404, 'item not found');
     return it;
   };
-  route('GET', '/api/items', (ctx) => {
-    requireMember(ctx);
-    const items = q(
-      `SELECT i.id, i.text, i.done, i.created_at, m.name AS created_by_name
-       FROM items i LEFT JOIN members m ON m.id = i.created_by`,
+  /** Category + typo suggestion for an item on a list. Unsorted lists (Apteekki) don't use categories. */
+  const classify = (list, text, keywords = keywordMap()) => {
+    if (!list.sorted) return { categoryId: null, suggestion: null };
+    const r = categorize(text, keywords);
+    return { categoryId: r.categoryId, suggestion: r.suggestion };
+  };
+  /** Re-sorts open items after the word list changed (items in Muut get a new chance). */
+  function recategorizeOpen() {
+    const keywords = keywordMap();
+    const rows = q(
+      `SELECT i.id, i.text, i.category_id, i.suggestion FROM list_items i JOIN lists l ON l.id = i.list_id
+       WHERE l.sorted = 1 AND i.checked = 0`,
     ).all();
-    return { items: sortItems(items).map((i) => ({ ...i, done: Boolean(i.done) })) };
-  });
-  route('POST', '/api/items', (ctx) => {
-    const m = requireMember(ctx);
-    const text = cleanItemText(ctx.body.text);
-    if (q('SELECT COUNT(*) n FROM items').get().n >= 1000) throw new HttpError(409, 'the list is full (1000 items)');
-    const { lastInsertRowid } = q('INSERT INTO items (text, created_by) VALUES (?, ?)').run(text, m.id);
-    return { item: itemRow(Number(lastInsertRowid)) };
-  });
-  route('PATCH', '/api/items/:id', (ctx) => {
+    const upd = q('UPDATE list_items SET category_id = ?, suggestion = ? WHERE id = ?');
+    for (const r of rows) {
+      const c = categorize(r.text, keywords);
+      if (c.categoryId !== r.category_id || c.suggestion !== r.suggestion) upd.run(c.categoryId, c.suggestion, r.id);
+    }
+    // Bought items that were unknown get the category too, so the history stays useful.
+    const unknown = q('SELECT id, text FROM trip_items WHERE category_id IS NULL').all();
+    const updTrip = q('UPDATE trip_items SET category_id = ? WHERE id = ?');
+    for (const r of unknown) {
+      const c = categorize(r.text, keywords);
+      if (c.categoryId && c.via !== 'typo') updTrip.run(c.categoryId, r.id);
+    }
+  }
+  /** Remember word -> category (used when someone moves an item to another category). */
+  function learn(text, categoryId, memberId) {
+    const word = normalizeText(text);
+    if (!word) return;
+    q(
+      `INSERT INTO keywords (word, category_id, learned, created_by) VALUES (?, ?, 1, ?)
+       ON CONFLICT(word) DO UPDATE SET category_id = excluded.category_id, learned = 1, created_by = excluded.created_by`,
+    ).run(word, categoryId, memberId);
+  }
+  function addItem(list, text, qty, memberId, keywords) {
+    if (q('SELECT COUNT(*) n FROM list_items WHERE list_id = ?').get(list.id).n >= 500) {
+      throw new HttpError(409, 'the list is full (500 items)');
+    }
+    const c = classify(list, text, keywords);
+    const { lastInsertRowid } = q(
+      'INSERT INTO list_items (list_id, text, qty, category_id, suggestion, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(list.id, text, qty, c.categoryId, c.suggestion, memberId);
+    return Number(lastInsertRowid);
+  }
+  const ITEM_COLS = `i.id, i.text, i.qty, i.category_id, i.suggestion, i.checked, i.checked_at, i.created_at,
+    a.name AS created_by_name, c.name AS checked_by_name`;
+  const itemView = (id) => {
+    const it = q(
+      `SELECT ${ITEM_COLS} FROM list_items i LEFT JOIN members a ON a.id = i.created_by
+       LEFT JOIN members c ON c.id = i.checked_by WHERE i.id = ?`,
+    ).get(id);
+    return { ...it, checked: Boolean(it.checked) };
+  };
+
+  // Everything the app needs to draw the tabs, store switch and category pickers.
+  route('GET', '/api/lists', (ctx) => {
     requireMember(ctx);
-    const it = getItem(ctx.params.id);
-    const b = ctx.body;
-    if (b.text === undefined && b.done === undefined) throw bad('text or done is required');
-    if (b.done !== undefined && typeof b.done !== 'boolean') throw bad('done must be true/false');
-    const text = b.text !== undefined ? cleanItemText(b.text) : it.text;
-    const done = b.done !== undefined ? (b.done ? 1 : 0) : it.done;
-    q("UPDATE items SET text = ?, done = ?, updated_at = datetime('now') WHERE id = ?").run(text, done, it.id);
-    return { item: itemRow(it.id) };
+    return {
+      lists: q('SELECT id, name, position, sorted, store_id FROM lists ORDER BY position, id').all()
+        .map((l) => ({ ...l, sorted: Boolean(l.sorted) })),
+      stores: q('SELECT id, name FROM stores ORDER BY position, id').all(),
+      categories: q('SELECT id, name FROM categories ORDER BY name COLLATE NOCASE').all(),
+    };
   });
-  route('DELETE', '/api/items/:id', (ctx) => {
+
+  // One list: open items grouped in the chosen store's order, and what is already in the cart.
+  route('GET', '/api/lists/:id', (ctx) => {
     requireMember(ctx);
-    q('DELETE FROM items WHERE id = ?').run(getItem(ctx.params.id).id);
+    const list = getList(ctx.params.id);
+    const rows = q(
+      `SELECT ${ITEM_COLS} FROM list_items i LEFT JOIN members a ON a.id = i.created_by
+       LEFT JOIN members c ON c.id = i.checked_by WHERE i.list_id = ? ORDER BY i.id`,
+    ).all(list.id).map((it) => ({ ...it, checked: Boolean(it.checked) }));
+    const open = rows.filter((i) => !i.checked);
+    const checked = rows.filter((i) => i.checked).sort((a, b) => String(a.checked_at).localeCompare(String(b.checked_at)) || a.id - b.id);
+    let groups;
+    if (list.sorted) {
+      groups = groupItems(open, list.store_id ? storeOrder(list.store_id) : [], categoryMap());
+    } else {
+      groups = open.length ? [{ categoryId: null, name: null, items: open }] : [];
+    }
+    const order = list.sorted && list.store_id ? storeOrder(list.store_id) : [];
+    return { list: { ...list, sorted: Boolean(list.sorted) }, order, groups, checked };
+  });
+
+  // Switch store (re-sorts the list, and "Shopping done" records this store).
+  route('PATCH', '/api/lists/:id', (ctx) => {
+    requireMember(ctx);
+    const list = getList(ctx.params.id);
+    const storeId = ctx.body.store_id;
+    if (!Number.isInteger(storeId) || !q('SELECT 1 FROM stores WHERE id = ?').get(storeId)) throw bad('unknown store');
+    if (!list.sorted) throw bad('this list is not sorted by store');
+    q('UPDATE lists SET store_id = ? WHERE id = ?').run(storeId, list.id);
     return { ok: true };
   });
-  // Remove everything that is done (e.g. after shopping).
-  route('POST', '/api/items/clear-done', (ctx) => {
+
+  // Add an item: "2 maito" -> maito, qty 2, category Maidot.
+  route('POST', '/api/lists/:id/items', (ctx) => {
+    const m = requireMember(ctx);
+    const list = getList(ctx.params.id);
+    const parsed = parseItemInput(ctx.body.text);
+    const qty = ctx.body.qty !== undefined ? cleanQty(ctx.body.qty) : parsed.qty;
+    return { item: itemView(addItem(list, parsed.text, qty, m.id)) };
+  });
+
+  // Edit an item: text, qty, checked, or category_id (null = Muut). A new category is remembered for the word.
+  route('PATCH', '/api/items/:id', (ctx) => {
+    const m = requireMember(ctx);
+    const it = getItem(ctx.params.id);
+    const list = getList(it.list_id);
+    const b = ctx.body;
+    if (['text', 'qty', 'checked', 'category_id'].every((k) => b[k] === undefined)) {
+      throw bad('text, qty, checked or category_id is required');
+    }
+    if (b.checked !== undefined && typeof b.checked !== 'boolean') throw bad('checked must be true/false');
+    if (b.category_id !== undefined && b.category_id !== null) {
+      if (!Number.isInteger(b.category_id) || !q('SELECT 1 FROM categories WHERE id = ?').get(b.category_id)) throw bad('unknown category');
+      if (!list.sorted) throw bad('this list has no categories');
+    }
+    const text = b.text !== undefined ? cleanItemText(b.text) : it.text;
+    const qty = b.qty !== undefined ? cleanQty(b.qty) : it.qty;
+    tx(db, () => {
+      let { category_id: categoryId, suggestion } = it;
+      if (b.text !== undefined && text !== it.text) ({ categoryId, suggestion } = classify(list, text));
+      if (b.category_id !== undefined) {
+        categoryId = b.category_id;
+        suggestion = null;
+        if (categoryId !== null) learn(text, categoryId, m.id);
+        else q('DELETE FROM keywords WHERE word = ? AND learned = 1').run(normalizeText(text));
+      }
+      q("UPDATE list_items SET text = ?, qty = ?, category_id = ?, suggestion = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(text, qty, categoryId, suggestion, it.id);
+      if (b.checked !== undefined && b.checked !== Boolean(it.checked)) {
+        if (b.checked) q("UPDATE list_items SET checked = 1, checked_by = ?, checked_at = datetime('now') WHERE id = ?").run(m.id, it.id);
+        else q('UPDATE list_items SET checked = 0, checked_by = NULL, checked_at = NULL WHERE id = ?').run(it.id);
+      }
+      // Other open items with the same name follow a manual move.
+      if (b.category_id !== undefined) {
+        const same = q('SELECT id, text FROM list_items WHERE checked = 0 AND id != ? AND list_id IN (SELECT id FROM lists WHERE sorted = 1)').all(it.id)
+          .filter((o) => normalizeText(o.text) === normalizeText(text));
+        for (const o of same) q('UPDATE list_items SET category_id = ?, suggestion = NULL WHERE id = ?').run(categoryId, o.id);
+      }
+    });
+    return { item: itemView(it.id) };
+  });
+
+  route('DELETE', '/api/items/:id', (ctx) => {
     requireMember(ctx);
-    const { changes } = q('DELETE FROM items WHERE done = 1').run();
-    return { ok: true, removed: Number(changes) };
+    q('DELETE FROM list_items WHERE id = ?').run(getItem(ctx.params.id).id);
+    return { ok: true };
+  });
+
+  // "Shopping done": checked items become a trip (date + store), and leave the list.
+  route('POST', '/api/lists/:id/done', (ctx) => {
+    const m = requireMember(ctx);
+    const list = getList(ctx.params.id);
+    const trip = tx(db, () => {
+      const items = q('SELECT * FROM list_items WHERE list_id = ? AND checked = 1 ORDER BY checked_at, id').all(list.id);
+      if (!items.length) throw new HttpError(409, 'nothing is checked yet');
+      const store = list.sorted && list.store_id ? q('SELECT id, name FROM stores WHERE id = ?').get(list.store_id) : null;
+      const tripId = Number(q('INSERT INTO trips (list_id, store_id, place, finished_by) VALUES (?, ?, ?, ?)')
+        .run(list.id, store?.id ?? null, store?.name ?? list.name, m.id).lastInsertRowid);
+      const ins = q(`INSERT INTO trip_items (trip_id, text, qty, category_id, added_by, added_at, checked_by, checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const i of items) ins.run(tripId, i.text, i.qty, i.category_id, i.created_by, i.created_at, i.checked_by, i.checked_at);
+      q('DELETE FROM list_items WHERE list_id = ? AND checked = 1').run(list.id);
+      return { id: tripId, place: store?.name ?? list.name, count: items.length };
+    });
+    return { trip };
+  });
+
+  // Past trips of a list, newest first.
+  route('GET', '/api/lists/:id/trips', (ctx) => {
+    requireMember(ctx);
+    const list = getList(ctx.params.id);
+    return {
+      trips: q(
+        `SELECT t.id, t.place, t.finished_at, m.name AS finished_by_name,
+          (SELECT COUNT(*) FROM trip_items ti WHERE ti.trip_id = t.id) AS count
+         FROM trips t LEFT JOIN members m ON m.id = t.finished_by
+         WHERE t.list_id = ? ORDER BY t.finished_at DESC, t.id DESC LIMIT 200`,
+      ).all(list.id),
+    };
+  });
+
+  const getTrip = (id) => {
+    const t = q(
+      `SELECT t.id, t.list_id, t.place, t.finished_at, m.name AS finished_by_name FROM trips t
+       LEFT JOIN members m ON m.id = t.finished_by WHERE t.id = ?`,
+    ).get(Number(id));
+    if (!t) throw new HttpError(404, 'trip not found');
+    return t;
+  };
+  route('GET', '/api/trips/:id', (ctx) => {
+    requireMember(ctx);
+    const trip = getTrip(ctx.params.id);
+    const items = q(
+      `SELECT ti.id, ti.text, ti.qty, ti.category_id, c.name AS checked_by_name FROM trip_items ti
+       LEFT JOIN members c ON c.id = ti.checked_by WHERE ti.trip_id = ? ORDER BY ti.checked_at, ti.id`,
+    ).all(trip.id);
+    return { trip, items };
+  });
+
+  // "Add again": put a past trip's items (all, or the given ids) back on the list. Skips what is already there.
+  route('POST', '/api/trips/:id/readd', (ctx) => {
+    const m = requireMember(ctx);
+    const trip = getTrip(ctx.params.id);
+    const list = getList(trip.list_id);
+    const ids = ctx.body.item_ids;
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 500 || !ids.every(Number.isInteger))) {
+      throw bad('item_ids must be a list of ids');
+    }
+    const added = tx(db, () => {
+      let items = q('SELECT id, text, qty FROM trip_items WHERE trip_id = ? ORDER BY id').all(trip.id);
+      if (ids) items = items.filter((i) => ids.includes(i.id));
+      const onList = new Set(q('SELECT text FROM list_items WHERE list_id = ? AND checked = 0').all(list.id).map((r) => normalizeText(r.text)));
+      const keywords = keywordMap();
+      let n = 0;
+      for (const i of items) {
+        const key = normalizeText(i.text);
+        if (onList.has(key)) continue;
+        onList.add(key);
+        addItem(list, i.text, i.qty, m.id, keywords);
+        n++;
+      }
+      return n;
+    });
+    return { added };
   });
 
   // ---------- admin ----------
@@ -298,6 +502,195 @@ export function createApp({ db, config }) {
     const id = Number(ctx.params.id);
     guardLastAdmin(id, { delete: true });
     q('DELETE FROM members WHERE id = ?').run(id);
+    return { ok: true };
+  });
+
+  // ---------- admin: categories, stores, words, tabs ----------
+  const getCategory = (id) => {
+    const c = q('SELECT id, name FROM categories WHERE id = ?').get(Number(id));
+    if (!c) throw new HttpError(404, 'category not found');
+    return c;
+  };
+  const getStore = (id) => {
+    const st = q('SELECT id, name FROM stores WHERE id = ?').get(Number(id));
+    if (!st) throw new HttpError(404, 'store not found');
+    return st;
+  };
+  const unique = (table, name, id = 0) => {
+    if (q(`SELECT 1 FROM ${table} WHERE name = ? AND id != ?`).get(name, id)) throw new HttpError(409, 'name already taken');
+  };
+
+  // Categories with each store's order, the word count, and the words nobody has sorted yet.
+  route('GET', '/api/admin/catalog', (ctx) => {
+    requireAdmin(ctx);
+    const stores = q('SELECT id, name FROM stores ORDER BY position, id').all().map((st) => ({ ...st, order: storeOrder(st.id) }));
+    const categories = q(
+      `SELECT c.id, c.name, (SELECT COUNT(*) FROM keywords k WHERE k.category_id = c.id) AS words
+       FROM categories c ORDER BY c.name COLLATE NOCASE`,
+    ).all();
+    const unknown = new Map();
+    const rows = [
+      ...q('SELECT i.text FROM list_items i JOIN lists l ON l.id = i.list_id WHERE l.sorted = 1 AND i.category_id IS NULL').all(),
+      ...q('SELECT ti.text FROM trip_items ti JOIN trips t ON t.id = ti.trip_id JOIN lists l ON l.id = t.list_id WHERE l.sorted = 1 AND ti.category_id IS NULL').all(),
+    ];
+    for (const r of rows) {
+      const w = normalizeText(r.text);
+      if (w) unknown.set(w, (unknown.get(w) || 0) + 1);
+    }
+    return {
+      stores, categories,
+      lists: q('SELECT id, name, position, sorted FROM lists ORDER BY position, id').all().map((l) => ({ ...l, sorted: Boolean(l.sorted) })),
+      unknown: [...unknown].map(([word, count]) => ({ word, count })).sort((a, b) => b.count - a.count || a.word.localeCompare(b.word, 'fi')),
+    };
+  });
+
+  // New category: added to the end of every store's order.
+  route('POST', '/api/admin/categories', (ctx) => {
+    requireAdmin(ctx);
+    const name = cleanCategoryName(ctx.body.name);
+    unique('categories', name);
+    const id = tx(db, () => {
+      const cid = Number(q('INSERT INTO categories (name) VALUES (?)').run(name).lastInsertRowid);
+      for (const st of q('SELECT id FROM stores').all()) {
+        const { p } = q('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM store_order WHERE store_id = ?').get(st.id);
+        q('INSERT INTO store_order (store_id, category_id, position) VALUES (?, ?, ?)').run(st.id, cid, p);
+      }
+      return cid;
+    });
+    return { category: getCategory(id) };
+  });
+  route('PATCH', '/api/admin/categories/:id', (ctx) => {
+    requireAdmin(ctx);
+    const c = getCategory(ctx.params.id);
+    const name = cleanCategoryName(ctx.body.name);
+    unique('categories', name, c.id);
+    q('UPDATE categories SET name = ? WHERE id = ?').run(name, c.id);
+    return { category: getCategory(c.id) };
+  });
+  // Deleting a category also deletes its words; items in it move to Muut.
+  route('DELETE', '/api/admin/categories/:id', (ctx) => {
+    requireAdmin(ctx);
+    q('DELETE FROM categories WHERE id = ?').run(getCategory(ctx.params.id).id);
+    return { ok: true };
+  });
+
+  // New store; its order starts as a copy of another store's (copy_from), or of the first store.
+  route('POST', '/api/admin/stores', (ctx) => {
+    requireAdmin(ctx);
+    const name = cleanCategoryName(ctx.body.name);
+    unique('stores', name);
+    const from = ctx.body.copy_from !== undefined ? getStore(ctx.body.copy_from).id : q('SELECT id FROM stores ORDER BY position, id').get()?.id;
+    const id = tx(db, () => {
+      const { p } = q('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM stores').get();
+      const sid = Number(q('INSERT INTO stores (name, position) VALUES (?, ?)').run(name, p).lastInsertRowid);
+      const order = from ? storeOrder(from) : [];
+      const all = q('SELECT id FROM categories ORDER BY id').all().map((r) => r.id).filter((cid) => !order.includes(cid));
+      [...order, ...all].forEach((cid, i) => q('INSERT INTO store_order (store_id, category_id, position) VALUES (?, ?, ?)').run(sid, cid, i));
+      return sid;
+    });
+    return { store: getStore(id) };
+  });
+  // Rename a store and/or save its category order (array of all category ids, in walking order).
+  route('PATCH', '/api/admin/stores/:id', (ctx) => {
+    requireAdmin(ctx);
+    const st = getStore(ctx.params.id);
+    const b = ctx.body;
+    if (b.name === undefined && b.order === undefined) throw bad('name or order is required');
+    const name = b.name !== undefined ? cleanCategoryName(b.name) : undefined;
+    if (name !== undefined) unique('stores', name, st.id);
+    const order = b.order !== undefined ? validateOrder(b.order, q('SELECT id FROM categories').all().map((r) => r.id)) : undefined;
+    tx(db, () => {
+      if (name !== undefined) q('UPDATE stores SET name = ? WHERE id = ?').run(name, st.id);
+      if (order !== undefined) {
+        q('DELETE FROM store_order WHERE store_id = ?').run(st.id);
+        const ins = q('INSERT INTO store_order (store_id, category_id, position) VALUES (?, ?, ?)');
+        order.forEach((cid, i) => ins.run(st.id, cid, i));
+      }
+    });
+    return { store: { ...getStore(st.id), order: storeOrder(st.id) } };
+  });
+  route('DELETE', '/api/admin/stores/:id', (ctx) => {
+    requireAdmin(ctx);
+    const st = getStore(ctx.params.id);
+    if (q('SELECT COUNT(*) n FROM stores').get().n <= 1) throw new HttpError(409, 'cannot delete the last store');
+    tx(db, () => {
+      q('DELETE FROM stores WHERE id = ?').run(st.id);
+      const first = q('SELECT id FROM stores ORDER BY position, id').get().id;
+      q('UPDATE lists SET store_id = ? WHERE sorted = 1 AND store_id IS NULL').run(first);
+    });
+    return { ok: true };
+  });
+
+  // Words: list (optionally one category's), add/move one, delete one.
+  route('GET', '/api/admin/keywords', (ctx) => {
+    requireAdmin(ctx);
+    const cat = ctx.url.searchParams.get('category_id');
+    const rows = cat
+      ? q('SELECT word, category_id, learned FROM keywords WHERE category_id = ? ORDER BY word').all(Number(cat))
+      : q('SELECT word, category_id, learned FROM keywords ORDER BY word').all();
+    return { keywords: rows.map((k) => ({ ...k, learned: Boolean(k.learned) })) };
+  });
+  route('POST', '/api/admin/keywords', (ctx) => {
+    const m = requireAdmin(ctx);
+    const word = normalizeText(cleanText(ctx.body.word, { field: 'word', max: 60 }));
+    if (!word) throw bad('word must contain letters or digits');
+    const cid = getCategory(ctx.body.category_id).id;
+    tx(db, () => {
+      learn(word, cid, m.id);
+      recategorizeOpen();
+    });
+    return { keyword: { word, category_id: cid } };
+  });
+  route('DELETE', '/api/admin/keywords/:word', (ctx) => {
+    requireAdmin(ctx);
+    const { changes } = q('DELETE FROM keywords WHERE word = ?').run(normalizeText(ctx.params.word));
+    if (!changes) throw new HttpError(404, 'word not found');
+    tx(db, () => recategorizeOpen());
+    return { ok: true };
+  });
+
+  // Tabs.
+  const cleanSorted = (v) => {
+    if (typeof v !== 'boolean') throw bad('sorted must be true/false');
+    return v ? 1 : 0;
+  };
+  const firstStore = () => q('SELECT id FROM stores ORDER BY position, id').get()?.id ?? null;
+  route('POST', '/api/admin/lists', (ctx) => {
+    requireAdmin(ctx);
+    const name = cleanName(ctx.body.name);
+    const sorted = ctx.body.sorted === undefined ? 0 : cleanSorted(ctx.body.sorted);
+    unique('lists', name);
+    const { p } = q('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM lists').get();
+    const id = Number(q('INSERT INTO lists (name, position, sorted, store_id) VALUES (?, ?, ?, ?)')
+      .run(name, p, sorted, sorted ? firstStore() : null).lastInsertRowid);
+    return { list: getList(id) };
+  });
+  route('PATCH', '/api/admin/lists/:id', (ctx) => {
+    requireAdmin(ctx);
+    const list = getList(ctx.params.id);
+    const b = ctx.body;
+    if (b.name === undefined && b.sorted === undefined && b.position === undefined) throw bad('name, sorted or position is required');
+    const name = b.name !== undefined ? cleanName(b.name) : undefined;
+    if (name !== undefined) unique('lists', name, list.id);
+    const sorted = b.sorted !== undefined ? cleanSorted(b.sorted) : undefined;
+    if (b.position !== undefined && (!Number.isInteger(b.position) || b.position < 0 || b.position > 1000)) throw bad('position must be a number');
+    tx(db, () => {
+      if (name !== undefined) q('UPDATE lists SET name = ? WHERE id = ?').run(name, list.id);
+      if (b.position !== undefined) q('UPDATE lists SET position = ? WHERE id = ?').run(b.position, list.id);
+      if (sorted !== undefined) {
+        q('UPDATE lists SET sorted = ?, store_id = ? WHERE id = ?').run(sorted, sorted ? list.store_id ?? firstStore() : null, list.id);
+        recategorizeOpen();
+        if (!sorted) q('UPDATE list_items SET category_id = NULL, suggestion = NULL WHERE list_id = ?').run(list.id);
+      }
+    });
+    return { list: getList(list.id) };
+  });
+  // Deleting a tab deletes its items and its history.
+  route('DELETE', '/api/admin/lists/:id', (ctx) => {
+    requireAdmin(ctx);
+    const list = getList(ctx.params.id);
+    if (q('SELECT COUNT(*) n FROM lists').get().n <= 1) throw new HttpError(409, 'cannot delete the last tab');
+    q('DELETE FROM lists WHERE id = ?').run(list.id);
     return { ok: true };
   });
 

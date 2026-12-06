@@ -32,10 +32,167 @@ export function isValidTimezone(tz) {
   }
 }
 
-// ---------- EXAMPLE FEATURE: shared list ----------
+// ---------- shopping list ----------
 export const cleanItemText = (text) => cleanText(text, { field: 'text', max: 120 });
+export const cleanCategoryName = (name) => cleanText(name, { field: 'name', max: 40 });
 
-/** Order for the list: not done first, then newest first. */
-export function sortItems(items) {
-  return [...items].sort((a, b) => a.done - b.done || b.id - a.id);
+/** Quantity: optional, up to 20 characters. Empty -> null. */
+export function cleanQty(input) {
+  if (input === null || input === undefined) return null;
+  if (typeof input !== 'string') throw bad('qty must be text');
+  const s = input.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (s.length > 20) throw bad('qty must be at most 20 characters');
+  return s || null;
+}
+
+/** Lower case, single spaces, only letters, digits, spaces and hyphens. "  Brie-Juusto! " -> "brie-juusto". */
+export function normalizeText(text) {
+  return String(text)
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const UNIT = '(kpl|pkt|pss|prk|rs|tlk|plo|kg|g|l|dl|cl|ml|x)';
+const NUM = '(\\d+(?:[.,]\\d+)?)';
+const LEADING = new RegExp(`^${NUM}\\s*${UNIT}?\\s+(.+)$`, 'i');
+const TRAILING = new RegExp(`^(.+?)\\s+${NUM}\\s*${UNIT}?$`, 'i');
+const TRAILING_X = new RegExp(`^(.+?)\\s+x\\s*${NUM}$`, 'i');
+const fmtQty = (num, unit) => (unit && unit.toLowerCase() !== 'x' ? `${num} ${unit.toLowerCase()}` : num);
+
+/**
+ * Splits a typed line into name and quantity: "2 maito" -> { text: 'maito', qty: '2' },
+ * "maito 1,5l" -> { text: 'maito', qty: '1,5 l' }, "7up" -> { text: '7up', qty: null }.
+ */
+export function parseItemInput(input) {
+  const text = cleanItemText(input);
+  let m = text.match(LEADING);
+  if (m) return { text: m[3], qty: fmtQty(m[1], m[2]) };
+  m = text.match(TRAILING_X);
+  if (m) return { text: m[1], qty: m[2] };
+  m = text.match(TRAILING);
+  if (m) return { text: m[1], qty: fmtQty(m[2], m[3]) };
+  return { text, qty: null };
+}
+
+/** Typo distance (optimal string alignment): letters added, removed, changed or swapped. */
+export function editDistance(a, b, max = Infinity) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// Common Finnish endings, so "maitoa", "jauhelihaa" and "banaaneja" still match.
+const ENDINGS = ['ita', 'itä', 'ja', 'jä', 'ta', 'tä', 'a', 'ä', 't'];
+function wordForms(token) {
+  const forms = [token];
+  for (const e of ENDINGS) {
+    if (token.length - e.length < 3 || !token.endsWith(e)) continue;
+    const stem = token.slice(0, -e.length);
+    forms.push(stem);
+    // plural stems: "banaane(ja)" -> "banaani", "omeno(ita)" -> "omena"
+    if (stem.endsWith('e')) forms.push(stem.slice(0, -1) + 'i');
+    if (stem.endsWith('o') || stem.endsWith('ö')) forms.push(stem.slice(0, -1) + (stem.endsWith('o') ? 'a' : 'ä'));
+  }
+  return forms;
+}
+
+/**
+ * Finds the category for an item name. `keywords` is a Map of normalised word -> category id.
+ * Tries, in order: the whole name, each word (last word first, as Finnish puts the main word last),
+ * the end of a compound word ("vuohenjuusto" -> "juusto"), the start of one ("juustoviipaleet" -> "juusto"),
+ * and finally a likely typo ("maitko" -> "maito", returned as `suggestion`).
+ * Returns { categoryId, via, suggestion } where categoryId is null if nothing matched.
+ */
+export function categorize(name, keywords) {
+  const norm = normalizeText(name);
+  const none = { categoryId: null, via: null, suggestion: null };
+  if (!norm) return none;
+  if (keywords.has(norm)) return { categoryId: keywords.get(norm), via: 'exact', suggestion: null };
+  const tokens = norm.split(' ').reverse();
+
+  for (const t of tokens) {
+    for (const f of wordForms(t)) if (keywords.has(f)) return { categoryId: keywords.get(f), via: 'word', suggestion: null };
+  }
+  const words = [...keywords.keys()].filter((k) => k.length >= 3 && !k.includes(' '));
+  const longest = (test) => {
+    let best = null;
+    for (const k of words) if (test(k) && (!best || k.length > best.length)) best = k;
+    return best;
+  };
+  for (const t of tokens) {
+    for (const f of wordForms(t)) {
+      const k = longest((w) => f.length > w.length + 1 && f.endsWith(w));
+      if (k) return { categoryId: keywords.get(k), via: 'compound', suggestion: null };
+    }
+  }
+  for (const t of tokens) {
+    const k = longest((w) => w.length >= 4 && t.length >= w.length + 3 && t.startsWith(w));
+    if (k) return { categoryId: keywords.get(k), via: 'compound', suggestion: null };
+  }
+  // Typo: allow 1 mistake in words of 4-7 letters, 2 in longer ones.
+  let best = null;
+  for (const t of tokens) {
+    if (t.length < 4) continue;
+    const max = t.length >= 8 ? 2 : 1;
+    for (const k of words) {
+      const dist = editDistance(t, k, max);
+      if (dist <= max && (!best || dist < best.dist)) best = { dist, token: t, word: k };
+    }
+    if (best) break;
+  }
+  if (best) {
+    const suggestion = norm.split(' ').map((w) => (w === best.token ? best.word : w)).join(' ');
+    return { categoryId: keywords.get(best.word), via: 'typo', suggestion };
+  }
+  return none;
+}
+
+/**
+ * Groups open (unchecked) items for display: "Muut" (no category) first, then the store's walking order.
+ * Categories missing from the order come after the ordered ones, by name. Items inside a group by name.
+ * `order` is an array of category ids; `categories` a Map id -> name.
+ * Returns [{ categoryId, name, items }].
+ */
+export function groupItems(items, order, categories) {
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const groups = new Map();
+  for (const it of items) {
+    const id = it.category_id != null && categories.has(it.category_id) ? it.category_id : null;
+    if (!groups.has(id)) groups.set(id, { categoryId: id, name: id === null ? 'Muut' : categories.get(id), items: [] });
+    groups.get(id).items.push(it);
+  }
+  const byName = (a, b) => a.localeCompare(b, 'fi');
+  const out = [...groups.values()].sort((a, b) => {
+    if (a.categoryId === null) return -1;
+    if (b.categoryId === null) return 1;
+    const ra = rank.get(a.categoryId) ?? Infinity;
+    const rb = rank.get(b.categoryId) ?? Infinity;
+    return ra - rb || byName(a.name, b.name);
+  });
+  for (const g of out) g.items.sort((a, b) => byName(a.text, b.text) || a.id - b.id);
+  return out;
+}
+
+/** Checks a new category order: every id once, all known. Returns the cleaned array. */
+export function validateOrder(order, knownIds) {
+  if (!Array.isArray(order) || order.length > 500) throw bad('order must be a list of category ids');
+  const known = new Set(knownIds);
+  const seen = new Set();
+  for (const id of order) {
+    if (!Number.isInteger(id) || !known.has(id)) throw bad('order contains an unknown category');
+    if (seen.has(id)) throw bad('order contains a category twice');
+    seen.add(id);
+  }
+  return order;
 }

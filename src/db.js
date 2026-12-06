@@ -1,11 +1,12 @@
 // SQLite storage using Node's built-in driver (no native dependencies).
 // The whole app state lives in ONE file (DATA_DIR/app.db): to move servers, copy that file.
 //
-// Changing the database: add a NEW string at the end of MIGRATIONS. Never edit an old one,
+// Changing the database: add a NEW string (or function) at the end of MIGRATIONS. Never edit an old one,
 // because servers that already ran it would never see the change.
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { seedData } from './seed.js';
 
 const MIGRATIONS = [
   // v1: the base every app gets (settings, members, logins)
@@ -34,17 +35,83 @@ const MIGRATIONS = [
     expires_at INTEGER NOT NULL
   );
   `,
-  // v2: EXAMPLE FEATURE, a shared list. Replace it with your app's own tables (in a new migration).
-  `
-  CREATE TABLE items (
-    id INTEGER PRIMARY KEY,
-    text TEXT NOT NULL,
-    done INTEGER NOT NULL DEFAULT 0,
-    created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  `,
+  // v2: the shopping list. (Replaced the template's example table before the first deploy.)
+  // A migration can also be a function, when it needs JavaScript (here: the starter data).
+  (db) => {
+    db.exec(`
+    CREATE TABLE categories (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE
+    );
+    CREATE TABLE stores (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      position INTEGER NOT NULL DEFAULT 0
+    );
+    -- Each store's walking order of the categories.
+    CREATE TABLE store_order (
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      PRIMARY KEY (store_id, category_id)
+    );
+    -- Tabs ("Groceries", "Apteekki"). sorted = 1: grouped by category in the chosen store's order.
+    CREATE TABLE lists (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      position INTEGER NOT NULL DEFAULT 0,
+      sorted INTEGER NOT NULL DEFAULT 1,
+      store_id INTEGER REFERENCES stores(id) ON DELETE SET NULL
+    );
+    -- Word (normalised, see normalizeText in logic.js) -> category. learned = 1: taught from the list.
+    CREATE TABLE keywords (
+      word TEXT PRIMARY KEY,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      learned INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE list_items (
+      id INTEGER PRIMARY KEY,
+      list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      qty TEXT,
+      category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,  -- NULL = "Muut" (unknown)
+      suggestion TEXT,                -- "did you mean ...?" when the word looked like a typo
+      checked INTEGER NOT NULL DEFAULT 0,
+      checked_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      checked_at TEXT,
+      created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX list_items_list ON list_items(list_id);
+    -- A finished shopping trip ("Shopping done"): where, when, who, and what was bought.
+    CREATE TABLE trips (
+      id INTEGER PRIMARY KEY,
+      list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      store_id INTEGER REFERENCES stores(id) ON DELETE SET NULL,
+      place TEXT NOT NULL,            -- store (or tab) name at the time, kept even if the store is renamed
+      finished_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      finished_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX trips_list ON trips(list_id, finished_at);
+    CREATE TABLE trip_items (
+      id INTEGER PRIMARY KEY,
+      trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      qty TEXT,
+      category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+      added_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      added_at TEXT,
+      checked_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      checked_at TEXT
+    );
+    CREATE INDEX trip_items_trip ON trip_items(trip_id);
+    UPDATE settings SET name = 'Ostoslista' WHERE name = 'Our app';
+    `);
+    seedData(db);
+  },
 ];
 
 export function openDb(file) {
@@ -55,7 +122,9 @@ export function openDb(file) {
   for (let v = current; v < MIGRATIONS.length; v++) {
     db.exec('BEGIN');
     try {
-      db.exec(MIGRATIONS[v]);
+      const m = MIGRATIONS[v];
+      if (typeof m === 'function') m(db);
+      else db.exec(m);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (e) {

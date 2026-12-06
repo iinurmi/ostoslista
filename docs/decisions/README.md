@@ -15,6 +15,7 @@ Records 0001–0005 come with the template (from the CS Team Calendar). Number y
 | [0003](0003-sqlite-single-file.md) | SQLite in one file, self-hosted with Docker | Accepted |
 | [0004](0004-shared-server-sub-path.md) | Several apps on one domain, each under a path, behind one Caddy | Accepted |
 | [0005](0005-admin-password.md) | Optional admin password, set only from the server | Accepted |
+| [0006](0006-shopping-list-data-model.md) | Shopping list data model and word-based sorting | Accepted |
 
 Template:
 

@@ -12,6 +12,19 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+### Added
+- **The shopping list (first version).** Tabs *Groceries* and *Apteekki*. Type an item (e.g. `2 maito`) and it lands under the right sub-heading, in Prisma's walking order. Switch to S-market and the list re-sorts.
+- The app recognises about 550 common Finnish grocery words, compound words (`briejuusto` → Juustot), endings (`maitoa`, `banaaneja`) and typos (`maitko` → "Did you mean maito?").
+- Unknown items go under **Muut**. Tap an item to move it to the right category; the app remembers it for next time.
+- Amounts (`2`, `1 kg`, `1,5 l`) are shown next to the item and can be edited.
+- Tick items in the shop; **Shopping done** saves them to **History** with the date and store. Past trips can be added to the list again, one item or all.
+- Both phones stay in sync: the list refreshes every few seconds while the app is open.
+- Admin: walking order per store (↑/↓), categories and their words, unknown words, stores and tabs.
+
+### Changed
+- The template's example list was replaced by the shopping list.
+- **⚠️ Deploy:** first deploy only. The database starts with the Prisma order, the S-market copy, both tabs and the word list. Set `BASE_URL=https://iironurmi.fi/ostoslista` before creating login links.
+
 ## [0.1.0] – 2026-12-06
 
 ### Added

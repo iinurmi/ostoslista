@@ -1,7 +1,7 @@
 // Admin command line:
 //   npm run create-admin -- "Name"   create (or re-link) an admin and print their personal login link
 //   npm run set-password -- "Name" [--generate | --off]   set or remove an admin's password
-//   npm run seed-demo                fill an empty database with example items and fake members
+//   npm run seed-demo                fill an empty list with example items and fake members
 //   npm run backup                   write a consistent copy of the database to data/backups/
 import path from 'node:path';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { openDb } from './db.js';
 import { loadConfig } from './config.js';
 import readline from 'node:readline';
 import { generatePassword, hash, hashPassword, newToken, normalizePassword, passwordProblem } from './auth.js';
-import { cleanName } from './logic.js';
+import { categorize, cleanName, parseItemInput } from './logic.js';
 import { encryptToken, loadLinkKey } from './linkcrypto.js';
 
 /** Ask for input without showing what is typed. Also works when input is piped (one line per answer). */
@@ -86,18 +86,25 @@ if (cmd === 'create-admin') {
     }
   }
 } else if (cmd === 'seed-demo') {
-  // EXAMPLE FEATURE: change this to fill your own tables with fake data.
-  if (db.prepare('SELECT COUNT(*) n FROM items').get().n) {
-    console.log('Database already has items; demo seed skipped.');
+  // Fills the Groceries tab with a few example items (for trying the app locally).
+  if (db.prepare('SELECT COUNT(*) n FROM list_items').get().n) {
+    console.log('The list already has items; demo seed skipped.');
     process.exit(0);
   }
   const ids = ['Member1', 'Member2'].map((n) => {
     const r = db.prepare("INSERT OR IGNORE INTO members (name, role) VALUES (?, 'member')").run(n);
     return r.changes ? Number(r.lastInsertRowid) : db.prepare('SELECT id FROM members WHERE name = ?').get(n).id;
   });
-  const ins = db.prepare('INSERT INTO items (text, done, created_by) VALUES (?, ?, ?)');
-  ['First example', 'Second example', 'Something already done'].forEach((t, i) => ins.run(t, i === 2 ? 1 : 0, ids[i % 2]));
-  console.log('Demo data created: 2 fake members and 3 example items.');
+  const list = db.prepare('SELECT id FROM lists WHERE sorted = 1 ORDER BY position, id').get();
+  const keywords = new Map(db.prepare('SELECT word, category_id FROM keywords').all().map((k) => [k.word, k.category_id]));
+  const ins = db.prepare('INSERT INTO list_items (list_id, text, qty, category_id, suggestion, created_by) VALUES (?, ?, ?, ?, ?, ?)');
+  const demo = ['2 kevytmaito', 'brie juusto', 'tulppaanit', 'ruisleipä', 'maitko', 'sipsit', 'banaanit', 'pätkis', '10 kananmunat', 'kahvi'];
+  demo.forEach((line, i) => {
+    const p = parseItemInput(line);
+    const c = categorize(p.text, keywords);
+    ins.run(list.id, p.text, p.qty, c.categoryId, c.suggestion, ids[i % 2]);
+  });
+  console.log(`Demo data created: 2 fake members and ${demo.length} example items.`);
 } else if (cmd === 'backup') {
   const dir = path.join(config.dataDir, 'backups');
   fs.mkdirSync(dir, { recursive: true });

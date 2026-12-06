@@ -18,11 +18,11 @@ after(() => t.close());
 
 // ---- authentication ----
 test('API requires login', async () => {
-  for (const p of ['/api/me', '/api/me/link', '/api/items']) {
+  for (const p of ['/api/me', '/api/me/link', '/api/lists', '/api/lists/1', '/api/lists/1/trips', '/api/trips/1']) {
     assert.equal((await t.req('GET', p)).status, 401, p);
   }
-  for (const [m, p] of [['PATCH', '/api/me'], ['POST', '/api/me/link'], ['POST', '/api/items'], ['PATCH', '/api/items/1'],
-    ['DELETE', '/api/items/1'], ['POST', '/api/items/clear-done']]) {
+  for (const [m, p] of [['PATCH', '/api/me'], ['POST', '/api/me/link'], ['POST', '/api/lists/1/items'], ['PATCH', '/api/items/1'],
+    ['DELETE', '/api/items/1'], ['PATCH', '/api/lists/1'], ['POST', '/api/lists/1/done'], ['POST', '/api/trips/1/readd']]) {
     assert.equal((await t.req(m, p, { body: {} })).status, 401, `${m} ${p}`);
   }
 });
@@ -95,6 +95,19 @@ test('every admin endpoint is forbidden for members and anonymous users', async 
     ['POST', `/api/admin/members/${bob.id}/link`, {}],
     ['DELETE', `/api/admin/members/${bob.id}`, {}],
     ['PATCH', '/api/admin/settings', { name: 'Hacked' }],
+    ['GET', '/api/admin/catalog'],
+    ['POST', '/api/admin/categories', { name: 'Evil' }],
+    ['PATCH', '/api/admin/categories/1', { name: 'Evil' }],
+    ['DELETE', '/api/admin/categories/1', {}],
+    ['POST', '/api/admin/stores', { name: 'Evil' }],
+    ['PATCH', '/api/admin/stores/1', { name: 'Evil' }],
+    ['DELETE', '/api/admin/stores/2', {}],
+    ['GET', '/api/admin/keywords'],
+    ['POST', '/api/admin/keywords', { word: 'evil', category_id: 1 }],
+    ['DELETE', '/api/admin/keywords/maito', {}],
+    ['POST', '/api/admin/lists', { name: 'Evil' }],
+    ['PATCH', '/api/admin/lists/1', { name: 'Evil' }],
+    ['DELETE', '/api/admin/lists/2', {}],
   ];
   for (const [m, p, body] of calls) {
     const r = await t.req(m, p, { cookie: aliceCookie, body });
@@ -105,6 +118,10 @@ test('every admin endpoint is forbidden for members and anonymous users', async 
   // and nothing changed
   assert.equal(t.db.prepare('SELECT role FROM members WHERE id = ?').get(alice.id).role, 'member');
   assert.notEqual(t.db.prepare('SELECT name FROM settings').get().name, 'Hacked');
+  assert.equal(t.db.prepare("SELECT COUNT(*) n FROM categories WHERE name = 'Evil'").get().n, 0);
+  assert.equal(t.db.prepare('SELECT COUNT(*) n FROM stores').get().n, 2);
+  assert.equal(t.db.prepare('SELECT COUNT(*) n FROM lists').get().n, 2);
+  assert.ok(t.db.prepare("SELECT 1 FROM keywords WHERE word = 'maito'").get());
 });
 
 test('admin can change settings, with validation', async () => {
@@ -151,12 +168,12 @@ test('invalid role or active values are rejected and change nothing', async () =
 
 // ---- CSRF / request hardening ----
 test('cross-origin state change is blocked', async () => {
-  const r = await t.req('POST', '/api/items', { cookie: aliceCookie, headers: { origin: 'https://evil.example' }, body: { text: 'x' } });
+  const r = await t.req('POST', '/api/lists/1/items', { cookie: aliceCookie, headers: { origin: 'https://evil.example' }, body: { text: 'x' } });
   assert.equal(r.status, 403);
 });
 
 test('form-encoded (non-JSON) state change is rejected', async () => {
-  const r = await t.req('POST', '/api/items', {
+  const r = await t.req('POST', '/api/lists/1/items', {
     cookie: aliceCookie,
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     raw: 'text=1',
@@ -166,10 +183,10 @@ test('form-encoded (non-JSON) state change is rejected', async () => {
 
 test('oversized and malformed bodies are rejected', async () => {
   const json = { 'content-type': 'application/json' };
-  const big = await t.req('POST', '/api/items', { cookie: aliceCookie, headers: json, raw: '{"x":"' + 'a'.repeat(70000) + '"}' });
+  const big = await t.req('POST', '/api/lists/1/items', { cookie: aliceCookie, headers: json, raw: '{"x":"' + 'a'.repeat(70000) + '"}' });
   assert.equal(big.status, 413);
-  assert.equal((await t.req('POST', '/api/items', { cookie: aliceCookie, headers: json, raw: '{not json' })).status, 400);
-  assert.equal((await t.req('POST', '/api/items', { cookie: aliceCookie, headers: json, raw: '[1,2]' })).status, 400);
+  assert.equal((await t.req('POST', '/api/lists/1/items', { cookie: aliceCookie, headers: json, raw: '{not json' })).status, 400);
+  assert.equal((await t.req('POST', '/api/lists/1/items', { cookie: aliceCookie, headers: json, raw: '[1,2]' })).status, 400);
 });
 
 test('SQL injection attempts are treated as plain data', async () => {

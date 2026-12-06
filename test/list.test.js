@@ -1,0 +1,242 @@
+// The shopping list: adding, sorting by store, learning categories, Shopping done and history.
+// Access pattern: anonymous -> 401 (see security.test.js), members can do everything here,
+// admin-only endpoints are tested at the bottom and listed in security.test.js.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startTestServer } from './helpers.js';
+
+let t, aCookie, bCookie, adminCookie, groceries, apteekki, prisma, smarket, cat;
+
+before(async () => {
+  t = await startTestServer();
+  aCookie = await t.login(t.addMember('Anna'));
+  bCookie = await t.login(t.addMember('Ben'));
+  adminCookie = await t.login(t.addMember('Boss', 'admin'));
+  const r = (await t.req('GET', '/api/lists', { cookie: aCookie })).json;
+  groceries = r.lists.find((l) => l.name === 'Groceries');
+  apteekki = r.lists.find((l) => l.name === 'Apteekki');
+  prisma = r.stores.find((s) => s.name === 'Prisma');
+  smarket = r.stores.find((s) => s.name === 'S-market');
+  cat = (name) => r.categories.find((c) => c.name === name).id;
+});
+after(() => t.close());
+
+const add = (cookie, text, listId = groceries.id) => t.req('POST', `/api/lists/${listId}/items`, { cookie, body: { text } });
+const getList = (cookie = aCookie, listId = groceries.id) => t.req('GET', `/api/lists/${listId}`, { cookie }).then((r) => r.json);
+const patch = (id, body, cookie = aCookie) => t.req('PATCH', `/api/items/${id}`, { cookie, body });
+const clearList = () => t.db.prepare('DELETE FROM list_items').run();
+
+test('a new database has the tabs, stores and Prisma order', async () => {
+  assert.equal(groceries.sorted, true);
+  assert.equal(groceries.store_id, prisma.id);
+  assert.equal(apteekki.sorted, false);
+  const order = t.db.prepare('SELECT c.name FROM store_order o JOIN categories c ON c.id = o.category_id WHERE store_id = ? ORDER BY position')
+    .all(prisma.id).map((r) => r.name);
+  assert.deepEqual(order.slice(0, 4), ['Kukat', 'Kodintarvikkeet', 'Sipsit & popcorn', 'Virvoitusjuomat']);
+  assert.equal(order.at(-1), 'Roskapussit');
+  const smOrder = t.db.prepare('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position').all(smarket.id);
+  assert.equal(smOrder.length, order.length, 'S-market starts as a copy');
+});
+
+test('items are sorted into categories in the store order, with quantity parsed', async () => {
+  clearList();
+  const r = await add(aCookie, '2 kevytmaito');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.item.text, 'kevytmaito');
+  assert.equal(r.json.item.qty, '2');
+  assert.equal(r.json.item.category_id, cat('Maidot'));
+  await add(aCookie, 'brie juusto');
+  await add(bCookie, 'Tulppaanit');
+  await add(bCookie, 'xyzzy');
+  const list = await getList(bCookie);
+  assert.deepEqual(list.groups.map((g) => g.name), ['Muut', 'Kukat', 'Juustot', 'Maidot']);
+  assert.equal(list.groups[2].items[0].created_by_name, 'Anna', 'both members see the same list');
+});
+
+test('switching store re-sorts the list', async () => {
+  // Put Maidot first in S-market
+  const order = t.db.prepare('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position').all(smarket.id).map((r) => r.category_id);
+  const smOrder = [cat('Maidot'), ...order.filter((id) => id !== cat('Maidot'))];
+  assert.equal((await t.req('PATCH', `/api/admin/stores/${smarket.id}`, { cookie: adminCookie, body: { order: smOrder } })).status, 200);
+  assert.equal((await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: aCookie, body: { store_id: smarket.id } })).status, 200);
+  assert.deepEqual((await getList()).groups.map((g) => g.name), ['Muut', 'Maidot', 'Kukat', 'Juustot']);
+  assert.equal((await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: aCookie, body: { store_id: 999 } })).status, 400);
+  assert.equal((await t.req('PATCH', `/api/lists/${apteekki.id}`, { cookie: aCookie, body: { store_id: prisma.id } })).status, 400);
+  await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: aCookie, body: { store_id: prisma.id } });
+});
+
+test('typos get a category and a suggestion; editing the text re-sorts', async () => {
+  clearList();
+  const it = (await add(aCookie, 'maitko')).json.item;
+  assert.equal(it.category_id, cat('Maidot'));
+  assert.equal(it.suggestion, 'maito');
+  const fixed = (await patch(it.id, { text: 'maito' })).json.item;
+  assert.equal(fixed.suggestion, null);
+  const moved = (await patch(it.id, { text: 'kerma' })).json.item;
+  assert.equal(moved.category_id, cat('Kermat'));
+  assert.equal((await patch(it.id, { qty: '1 l' })).json.item.qty, '1 l');
+  assert.equal((await patch(it.id, { qty: '' })).json.item.qty, null);
+});
+
+test('moving an item to a category teaches the word for next time', async () => {
+  clearList();
+  const a = (await add(aCookie, 'Pätkis')).json.item;
+  const twin = (await add(bCookie, 'pätkis')).json.item;
+  assert.equal(a.category_id, null, 'unknown -> Muut');
+  const r = await patch(a.id, { category_id: cat('Sipsit & popcorn') }, bCookie);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.item.category_id, cat('Sipsit & popcorn'));
+  const kw = t.db.prepare("SELECT category_id, learned FROM keywords WHERE word = 'pätkis'").get();
+  assert.deepEqual({ ...kw }, { category_id: cat('Sipsit & popcorn'), learned: 1 });
+  assert.equal(t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(twin.id).category_id, cat('Sipsit & popcorn'), 'same item follows');
+  assert.equal((await add(aCookie, 'PÄTKIS')).json.item.category_id, cat('Sipsit & popcorn'));
+  // back to Muut forgets the learned word
+  await patch(a.id, { category_id: null });
+  assert.equal(t.db.prepare("SELECT 1 FROM keywords WHERE word = 'pätkis'").get(), undefined);
+  assert.equal((await patch(a.id, { category_id: 99999 })).status, 400);
+  assert.equal((await patch(a.id, { category_id: 'x' })).status, 400);
+});
+
+test('Apteekki has no categories', async () => {
+  const it = (await add(aCookie, 'maito', apteekki.id)).json.item;
+  assert.equal(it.category_id, null);
+  const list = await getList(aCookie, apteekki.id);
+  assert.equal(list.groups.length, 1);
+  assert.equal(list.groups[0].name, null);
+  assert.equal((await patch(it.id, { category_id: cat('Maidot') })).status, 400);
+});
+
+test('checking, Shopping done, history and add again', async () => {
+  clearList();
+  const milk = (await add(aCookie, '2 maito')).json.item;
+  const cheese = (await add(aCookie, 'juusto')).json.item;
+  const bread = (await add(aCookie, 'ruisleipä')).json.item;
+  assert.equal((await t.req('POST', `/api/lists/${groceries.id}/done`, { cookie: aCookie, body: {} })).status, 409, 'nothing checked');
+
+  await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: bCookie, body: { store_id: smarket.id } });
+  const c = (await patch(milk.id, { checked: true }, bCookie)).json.item;
+  assert.equal(c.checked, true);
+  assert.equal(c.checked_by_name, 'Ben');
+  await patch(cheese.id, { checked: true });
+  await patch(cheese.id, { checked: false });
+  await patch(cheese.id, { checked: true });
+  assert.equal((await patch(bread.id, { checked: 'yes' })).status, 400);
+  const before = await getList();
+  assert.deepEqual(before.checked.map((i) => i.text), ['maito', 'juusto'], 'cart in the order things were taken');
+  assert.deepEqual(before.groups.flatMap((g) => g.items).map((i) => i.text), ['ruisleipä']);
+
+  const done = await t.req('POST', `/api/lists/${groceries.id}/done`, { cookie: bCookie, body: {} });
+  assert.equal(done.status, 200, done.text);
+  assert.deepEqual({ place: done.json.trip.place, count: done.json.trip.count }, { place: 'S-market', count: 2 });
+  const after = await getList();
+  assert.deepEqual(after.checked, []);
+  assert.deepEqual(after.groups.flatMap((g) => g.items).map((i) => i.text), ['ruisleipä'], 'unchecked items stay');
+
+  const trips = (await t.req('GET', `/api/lists/${groceries.id}/trips`, { cookie: aCookie })).json.trips;
+  assert.equal(trips[0].place, 'S-market');
+  assert.equal(trips[0].count, 2);
+  assert.equal(trips[0].finished_by_name, 'Ben');
+  const trip = (await t.req('GET', `/api/trips/${trips[0].id}`, { cookie: aCookie })).json;
+  assert.deepEqual(trip.items.map((i) => [i.text, i.qty]), [['maito', '2'], ['juusto', null]]);
+
+  // add again: one item, then all (skipping what is already on the list)
+  const one = await t.req('POST', `/api/trips/${trip.trip.id}/readd`, { cookie: aCookie, body: { item_ids: [trip.items[1].id] } });
+  assert.equal(one.json.added, 1);
+  const all = await t.req('POST', `/api/trips/${trip.trip.id}/readd`, { cookie: aCookie, body: {} });
+  assert.equal(all.json.added, 1, 'juusto was already there');
+  const names = (await getList()).groups.flatMap((g) => g.items).map((i) => [i.text, i.qty]);
+  assert.deepEqual(names.sort(), [['juusto', null], ['maito', '2'], ['ruisleipä', null]]);
+  assert.equal((await t.req('POST', `/api/trips/${trip.trip.id}/readd`, { cookie: aCookie, body: { item_ids: 'all' } })).status, 400);
+  assert.equal((await t.req('GET', '/api/trips/99999', { cookie: aCookie })).status, 404);
+  await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: bCookie, body: { store_id: prisma.id } });
+});
+
+test('input is validated', async () => {
+  assert.equal((await add(aCookie, '')).status, 400);
+  assert.equal((await add(aCookie, 'x'.repeat(121))).status, 400);
+  assert.equal((await add(aCookie, 42)).status, 400);
+  assert.equal((await add(aCookie, 'maito', 99999)).status, 404);
+  const id = (await add(aCookie, 'Tea')).json.item.id;
+  assert.equal((await patch(id, {})).status, 400);
+  assert.equal((await patch(id, { text: ' ' })).status, 400);
+  assert.equal((await patch(id, { qty: 'x'.repeat(21) })).status, 400);
+  assert.equal((await t.req('PATCH', '/api/items/99999', { cookie: aCookie, body: { checked: true } })).status, 404);
+  assert.equal((await t.req('DELETE', `/api/items/${id}`, { cookie: aCookie, body: {} })).status, 200);
+  assert.equal((await t.req('DELETE', `/api/items/${id}`, { cookie: aCookie, body: {} })).status, 404);
+});
+
+test('text that looks like HTML is stored as plain text', async () => {
+  const r = await add(aCookie, '<img src=x onerror=alert(1)>');
+  assert.equal(r.json.item.text, '<img src=x onerror=alert(1)>'); // the frontend shows it with textContent
+});
+
+// ---------- admin ----------
+const admin = (m, p, body) => t.req(m, p, { cookie: adminCookie, body });
+
+test('admin: categories can be added, renamed and deleted (items go to Muut)', async () => {
+  clearList();
+  const c = await admin('POST', '/api/admin/categories', { name: 'Lemmikit' });
+  assert.equal(c.status, 200, c.text);
+  const id = c.json.category.id;
+  assert.equal((await admin('POST', '/api/admin/categories', { name: 'lemmikit' })).status, 409);
+  const last = t.db.prepare('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position DESC').get(prisma.id);
+  assert.equal(last.category_id, id, 'new category goes to the end of each store');
+  assert.equal((await admin('POST', '/api/admin/keywords', { word: 'Kissanruoka', category_id: id })).status, 200);
+  const it = (await add(aCookie, 'kissanruoka')).json.item;
+  assert.equal(it.category_id, id);
+  assert.equal((await admin('PATCH', `/api/admin/categories/${id}`, { name: 'Lemmikkiruoat' })).json.category.name, 'Lemmikkiruoat');
+  assert.equal((await admin('DELETE', `/api/admin/categories/${id}`, {})).status, 200);
+  assert.equal(t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(it.id).category_id, null);
+  assert.equal(t.db.prepare("SELECT 1 FROM keywords WHERE word = 'kissanruoka'").get(), undefined);
+  assert.equal((await admin('DELETE', `/api/admin/categories/${id}`, {})).status, 404);
+});
+
+test('admin: unknown words are listed, and teaching one sorts the waiting items', async () => {
+  clearList();
+  const it = (await add(aCookie, 'Oliivit')).json.item;
+  const cat1 = (await admin('GET', '/api/admin/catalog')).json;
+  assert.ok(cat1.unknown.some((u) => u.word === 'oliivit'));
+  assert.ok(cat1.categories.find((c) => c.name === 'Juustot').words > 10);
+  assert.equal((await admin('POST', '/api/admin/keywords', { word: 'oliivit', category_id: cat('Mausteet') })).status, 200);
+  assert.equal(t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(it.id).category_id, cat('Mausteet'));
+  assert.ok(!(await admin('GET', '/api/admin/catalog')).json.unknown.some((u) => u.word === 'oliivit'));
+  const words = (await admin('GET', `/api/admin/keywords?category_id=${cat('Mausteet')}`)).json.keywords;
+  assert.ok(words.some((k) => k.word === 'oliivit' && k.learned));
+  assert.equal((await admin('DELETE', '/api/admin/keywords/oliivit', {})).status, 200);
+  assert.equal(t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(it.id).category_id, null, 'back to Muut');
+  assert.equal((await admin('DELETE', '/api/admin/keywords/oliivit', {})).status, 404);
+  assert.equal((await admin('POST', '/api/admin/keywords', { word: '!!!', category_id: cat('Mausteet') })).status, 400);
+  assert.equal((await admin('POST', '/api/admin/keywords', { word: 'x', category_id: 99999 })).status, 404);
+});
+
+test('admin: stores can be added (copying an order), renamed, reordered and deleted', async () => {
+  const r = await admin('POST', '/api/admin/stores', { name: 'Lidl', copy_from: smarket.id });
+  assert.equal(r.status, 200, r.text);
+  const lidl = r.json.store.id;
+  const smOrder = t.db.prepare('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position').all(smarket.id).map((x) => x.category_id);
+  const lidlOrder = t.db.prepare('SELECT category_id FROM store_order WHERE store_id = ? ORDER BY position').all(lidl).map((x) => x.category_id);
+  assert.deepEqual(lidlOrder, smOrder);
+  assert.equal((await admin('PATCH', `/api/admin/stores/${lidl}`, { order: [smOrder[0], smOrder[0]] })).status, 400);
+  assert.equal((await admin('PATCH', `/api/admin/stores/${lidl}`, { order: [99999] })).status, 400);
+  assert.equal((await admin('PATCH', `/api/admin/stores/${lidl}`, { name: 'prisma' })).status, 409);
+  assert.equal((await admin('PATCH', `/api/admin/stores/${lidl}`, { name: 'Lidl Kamppi' })).json.store.name, 'Lidl Kamppi');
+  await t.req('PATCH', `/api/lists/${groceries.id}`, { cookie: aCookie, body: { store_id: lidl } });
+  assert.equal((await admin('DELETE', `/api/admin/stores/${lidl}`, {})).status, 200);
+  assert.equal(t.db.prepare('SELECT store_id FROM lists WHERE id = ?').get(groceries.id).store_id, prisma.id, 'list falls back to the first store');
+});
+
+test('admin: tabs can be added, renamed, switched to sorted and deleted', async () => {
+  const r = await admin('POST', '/api/admin/lists', { name: 'Rautakauppa' });
+  assert.equal(r.status, 200, r.text);
+  const id = r.json.list.id;
+  assert.equal(r.json.list.sorted, 0);
+  assert.equal((await admin('POST', '/api/admin/lists', { name: 'groceries' })).status, 409);
+  const it = (await add(aCookie, 'maito', id)).json.item;
+  assert.equal(it.category_id, null);
+  assert.equal((await admin('PATCH', `/api/admin/lists/${id}`, { sorted: true })).status, 200);
+  assert.equal(t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(it.id).category_id, cat('Maidot'));
+  assert.equal((await admin('PATCH', `/api/admin/lists/${id}`, { sorted: 'yes' })).status, 400);
+  assert.equal((await admin('PATCH', `/api/admin/lists/${id}`, { name: 'Tokmanni', position: 5 })).json.list.name, 'Tokmanni');
+  assert.equal((await admin('DELETE', `/api/admin/lists/${id}`, {})).status, 200);
+  assert.equal(t.db.prepare('SELECT 1 FROM list_items WHERE id = ?').get(it.id), undefined);
+});

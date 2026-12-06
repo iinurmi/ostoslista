@@ -9,7 +9,7 @@ A small, private, mobile-first web app for a few people, built from the **small-
 - `public/` is plain JS and CSS, with no build step. Put user data into the DOM only via `textContent` or the `h()` helper (never `innerHTML`). The CSP forbids inline scripts and styles.
 - The app runs under a sub-path (`BASE_URL=https://example.fi/my-app`). In the frontend, never use root-absolute URLs (`"/..."`): use relative links, and send API calls through `api()` / `appUrl()`.
 - Don't use `window.confirm()`, because in-app browsers block it. Use `confirmButton()` in `public/app.js`.
-- Everything marked **EXAMPLE FEATURE** (the shared list: `items` table, `/api/items`, `homeView()`, `test/items.test.js`) is a placeholder to copy the pattern from, then replace.
+- The shopping list: tables in migration v2 of `src/db.js`, starter data (Prisma order, word list) in `src/seed.js`, word matching (`categorize`, `parseItemInput`, `groupItems`) in `src/logic.js`, routes in `src/app.js`, tests in `test/list.test.js` and `test/logic.test.js`. Plan and decisions: `docs/PLAN.md`.
 
 ## Commands
 - `npm run dev`: local server with auto-reload, at http://localhost:3100

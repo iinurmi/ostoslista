@@ -28,7 +28,7 @@ test('page, assets and API are served under the sub-path', async () => {
   assert.equal((await t.req('GET', `${BP}/`)).status, 200);
   assert.equal((await t.req('GET', `${BP}/app.js`)).status, 200);
   assert.equal((await t.req('GET', `${BP}/api/me`, { cookie })).status, 200);
-  const post = await t.req('POST', `${BP}/api/items`, { cookie, body: { text: 'Milk' } });
+  const post = await t.req('POST', `${BP}/api/lists/1/items`, { cookie, body: { text: 'Milk' } });
   assert.equal(post.status, 200, post.text);
 });
 
