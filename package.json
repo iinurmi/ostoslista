@@ -1,6 +1,6 @@
 {
   "name": "ostoslista",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Shared grocery list that sorts itself in the store's walking order. Self-hosted, zero dependencies.",
   "private": true,
   "type": "module",

@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-11
+
 ### Changed
 - **New light look.** The app now uses soft greys with sage green and clay tones instead of the dark theme. Sage marks main buttons and ticked items, clay marks things that need attention (like items with no section), and a brick red is kept for delete and errors. The home-screen icon got the same colours. Phones that already added the app to the home screen may show the old icon until it's re-added.
 
