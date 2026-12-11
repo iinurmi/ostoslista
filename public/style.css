@@ -13,10 +13,35 @@
   --accent-text: #5E6B36; /* dark sage: headings, links */
   --clay: #BA9A91;        /* attention (not an error) */
   --clay-text: #85645A;
-  --no: #A3412F;          /* danger / errors */
+  --on-accent: #2B2F26;   /* text on sage fills, same in both modes */
+  --no: #A3412F;          /* danger text */
+  --no-fill: #A3412F;     /* solid danger buttons and error toast (white text) */
   --no-bg: #F6E4DF;
+  --no-line: #E2BBB1;
+  --topbar: rgba(254, 254, 254, .92);
+  --shadow: rgba(43, 47, 38, .18);
   --radius: 12px;
-  color-scheme: light;
+  color-scheme: light dark;
+}
+/* Dark mode: follows the phone's own light/dark setting. Same sage and clay, on dark olive-grey. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191B17;
+    --panel: #23261F;
+    --panel2: #2C3027;
+    --soft: #343B2B;
+    --line: #3A3E36;
+    --line-soft: #2E312A;
+    --text: #E9EAE4;
+    --muted: #A3A69C;
+    --accent-text: #C5D0A5;
+    --clay-text: #D1B3AA;
+    --no: #E39582;
+    --no-bg: #3A2420;
+    --no-line: #6B3328;
+    --topbar: rgba(35, 38, 31, .92);
+    --shadow: rgba(0, 0, 0, .5);
+  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
@@ -33,7 +58,7 @@ button { cursor: pointer; }
   position: sticky; top: 0; z-index: 5;
   display: flex; justify-content: space-between; align-items: center;
   padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
-  background: rgba(254, 254, 254, .92); backdrop-filter: blur(8px);
+  background: var(--topbar); backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
 }
 .brand { font-weight: 700; color: var(--accent-text); letter-spacing: .02em; }
@@ -59,10 +84,10 @@ h2:first-child { margin-top: 4px; }
   border: 1px solid var(--line); background: var(--panel2); border-radius: 10px;
   padding: 9px 12px; min-height: 40px; font-weight: 600;
 }
-.btn.primary { background: var(--accent); color: var(--text); border-color: var(--accent); }
-.btn.danger { color: var(--no); background: var(--no-bg); border-color: #E2BBB1; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn.danger { color: var(--no); background: var(--no-bg); border-color: var(--no-line); }
 .btn.small { padding: 4px 9px; min-height: 32px; font-size: 12px; }
-.btn.armed { background: var(--no); border-color: var(--no); color: #FEFEFE; }
+.btn.armed { background: var(--no-fill); border-color: var(--no-fill); color: #FEFEFE; }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--muted); }
@@ -100,11 +125,11 @@ input[type=text], input[type=password], select {
 
 .toast {
   position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px);
-  background: var(--text); color: #FEFEFE; padding: 8px 14px; border-radius: 99px; font-weight: 600; font-size: 14px;
+  background: var(--text); color: var(--panel); padding: 8px 14px; border-radius: 99px; font-weight: 600; font-size: 14px;
   opacity: 0; transition: .2s; pointer-events: none; z-index: 10; max-width: calc(100% - 32px);
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-.toast.err { background: var(--no); }
+.toast.err { background: var(--no-fill); color: #FEFEFE; }
 
 /* Shopping list */
 .center { text-align: center; padding: 20px 0; }
@@ -115,7 +140,7 @@ input[type=text], input[type=password], select {
 .chip {
   flex: none; border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: 8px 16px; font-weight: 600;
 }
-.chip.active { background: var(--accent); border-color: var(--accent); color: var(--text); }
+.chip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 .storebar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .storelabel { color: var(--muted); font-size: 13px; flex: none; }
@@ -145,7 +170,7 @@ input[type=text], input[type=password], select {
 @keyframes flash { from { background: var(--soft); } to { background: transparent; } }
 .item .check {
   flex: none; width: 30px; height: 30px; border-radius: 8px; border: 2px solid var(--muted); background: transparent;
-  display: flex; align-items: center; justify-content: center; font-weight: 800; color: var(--text);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; color: var(--on-accent);
 }
 .item.done .check { border-color: var(--accent); background: var(--accent); }
 .line, input[type=text].line {
@@ -169,7 +194,7 @@ input[type=text], input[type=password], select {
 /* Dragging */
 .ghost {
   position: fixed; z-index: 20; pointer-events: none; opacity: .95; background: var(--panel2);
-  border: 1px solid var(--accent); border-radius: 8px; padding: 0 8px; box-shadow: 0 8px 24px rgba(43, 47, 38, .18);
+  border: 1px solid var(--accent); border-radius: 8px; padding: 0 8px; box-shadow: 0 8px 24px var(--shadow);
 }
 .dragging { opacity: .3; }
 .drop-into { border-radius: 8px; background: var(--soft); box-shadow: inset 0 0 0 2px var(--accent); }
