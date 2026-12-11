@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-11
+
 ### Added
 - **Dark mode that follows your phone.** If your phone is set to dark mode (or switches automatically at night), the app turns dark too, with the same sage and clay colours. Nothing to set in the app.
 
