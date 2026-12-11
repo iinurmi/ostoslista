@@ -15,6 +15,9 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ### Added
 - **Dark mode that follows your phone.** If your phone is set to dark mode (or switches automatically at night), the app turns dark too, with the same sage and clay colours. Nothing to set in the app.
 
+### Changed
+- **Drag to reorder categories in Admin.** In Admin → Walking order, drag a category by its ⠿ handle to a new place, just like headings on the list. This replaces the ↑ ↓ buttons.
+
 ## [0.4.0] – 2026-12-11
 
 ### Changed

@@ -429,6 +429,7 @@ function openPicker(it, li) {
 /**
  * Drag with a handle (mouse or finger). Items can be dropped on another heading's group;
  * headings (admins) can be dropped before/after another heading. A tap without moving opens the picker.
+ * kind 'order' is the admin walking order: rows (li[data-cat]) inside what.list, saved with what.save(order).
  */
 function dragFrom(handle, source, what) {
   handle.addEventListener('pointerdown', (e) => {
@@ -447,9 +448,9 @@ function dragFrom(handle, source, what) {
     const clearMark = () => document.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
     const findTarget = (x, y) => {
       clearMark();
-      const el = document.elementFromPoint(x, y)?.closest('.group');
+      const el = document.elementFromPoint(x, y)?.closest(what.kind === 'order' ? 'li[data-cat]' : '.group');
       target = null;
-      if (!el || !$('openSlot').contains(el)) return;
+      if (!el || !(what.kind === 'order' ? what.list : $('openSlot')).contains(el)) return;
       if (what.kind === 'item') {
         if (el === source.closest('.group')) return;
         target = el;
@@ -501,6 +502,10 @@ function dragFrom(handle, source, what) {
       const cat = target.dataset.cat === '' ? null : Number(target.dataset.cat);
       if (what.kind === 'item') {
         await moveItem(what.item, cat, target.querySelector('.grouphead span')?.textContent || 'Muut');
+      } else if (what.kind === 'order') {
+        const order = what.order.filter((id) => id !== what.categoryId);
+        order.splice(order.indexOf(cat) + (after ? 1 : 0), 0, what.categoryId);
+        await what.save(order);
       } else {
         const order = storeOrderCategories().map((c) => c.id).filter((id) => id !== what.categoryId);
         const i = order.indexOf(cat);
@@ -655,7 +660,7 @@ function catalogAdmin(cat) {
   if (!cat.stores.some((st) => st.id === S.adminStore)) S.adminStore = cat.stores[0]?.id ?? null;
   const store = cat.stores.find((st) => st.id === S.adminStore);
   out.push(h('h2', { text: 'Walking order' }),
-    h('p', { class: 'hint', text: 'The order of the sub-headings on the list, per store. Tap a category to rename it or see its words.' }));
+    h('p', { class: 'hint', text: 'The order of the sub-headings on the list, per store. Drag ⠿ to change the order. Tap a category to rename it or see its words.' }));
   if (cat.stores.length > 1) {
     out.push(h('div', { class: 'seg block' }, cat.stores.map((st) => h('button', {
       class: st.id === S.adminStore ? 'active' : '', onclick: () => { S.adminStore = st.id; render(); },
@@ -664,29 +669,33 @@ function catalogAdmin(cat) {
   if (store) {
     const catById = new Map(byName.map((c) => [c.id, c]));
     const order = [...store.order.filter((id) => catById.has(id)), ...byName.map((c) => c.id).filter((id) => !store.order.includes(id))];
-    const move = (i, d) => run(async () => {
-      const next = [...order];
-      [next[i], next[i + d]] = [next[i + d], next[i]];
+    const save = async (next) => {
       await api('PATCH', `/api/admin/stores/${store.id}`, { order: next });
+      toast(`Walking order saved for ${store.name} ✓`);
       render();
-    });
-    const newCat = h('input', { type: 'text', placeholder: 'New category', maxlength: 40, required: true });
-    out.push(h('div', { class: 'card' },
-      h('ol', { class: 'order' }, order.map((id, i) => {
+    };
+    const orderList = h('ol', { class: 'order' });
+    orderList.append(...order.map((id, i) => {
         const c = catById.get(id);
         const slot = h('div', { class: 'catslot' });
         if (S.openCat === id) setTimeout(() => categoryPanel(c, slot, byName), 0);
-        return h('li', {},
+        const li = h('li', { 'data-cat': id });
+        const grip = h('button', { class: 'handle', 'aria-label': `Move ${c.name}`, title: 'Drag to change the walking order' }, '⠿');
+        dragFrom(grip, li, { kind: 'order', categoryId: id, order, list: orderList, save });
+        li.append(
           h('div', { class: 'orderrow' },
+            grip,
             h('span', { class: 'pos', text: String(i + 1) }),
             h('button', { class: 'catname', onclick: () => {
               if (S.openCat === id) { S.openCat = null; slot.replaceChildren(); return; }
               S.openCat = id; categoryPanel(c, slot, byName);
-            } }, h('span', { text: c.name }), h('span', { class: 'muted', text: ` ${c.words}` })),
-            h('button', { class: 'btn small', disabled: i === 0, 'aria-label': `Move ${c.name} up`, onclick: move(i, -1) }, '↑'),
-            h('button', { class: 'btn small', disabled: i === order.length - 1, 'aria-label': `Move ${c.name} down`, onclick: move(i, 1) }, '↓')),
+            } }, h('span', { text: c.name }), h('span', { class: 'muted', text: ` ${c.words}` }))),
           slot);
-      })),
+        return li;
+      }));
+    const newCat = h('input', { type: 'text', placeholder: 'New category', maxlength: 40, required: true });
+    out.push(h('div', { class: 'card' },
+      orderList,
       h('form', { class: 'row', onsubmit: run(async () => {
         await api('POST', '/api/admin/categories', { name: newCat.value });
         toast('Category added at the end ✓');
