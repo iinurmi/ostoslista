@@ -13,7 +13,7 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 ## [Unreleased]
 
 ### Changed
-- **Hosting docs: HTTPS now comes from a shared setup of its own.** The Caddy that handles HTTPS moves out of the CS calendar into a small repo, [server-caddy](https://github.com/iinurmi/server-caddy), in `/opt/caddy` on the server. `docs/HOSTING.md` now says to set it up once per server, and the reload command is now run in `/opt/caddy`. The app itself is unchanged. See [decision 0007](docs/decisions/0007-caddy-in-its-own-repo.md). **⚠️ Deploy:** nothing for this app. The server move is done once, with the calendar v0.13.0 update (server-caddy README, "Moving from the calendar's built-in Caddy").
+- **Hosting docs: HTTPS now comes from a shared setup of its own.** The Caddy that handles HTTPS moves out of the CS calendar into a small repo, [server-caddy](https://github.com/iinurmi/server-caddy), in `/opt/caddy` on the server. `docs/HOSTING.md` now says to set it up once per server, and the reload command is now run in `/opt/caddy`. The app itself is unchanged. See [decision 0007](docs/decisions/0007-caddy-in-its-own-repo.md). **⚠️ Deploy:** nothing for this app. The server move is done once, with the calendar v0.13.0 update ("Moving from the built-in Caddy" in the calendar's self-hosting guide).
 
 ## [0.5.0] – 2026-12-11
 

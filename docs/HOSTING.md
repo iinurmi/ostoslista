@@ -26,7 +26,7 @@ git clone https://github.com/iinurmi/server-caddy.git /opt/caddy && cd /opt/cadd
 
 (`network create` says "already exists" if it was done before. That's fine.)
 
-> **Server still has the calendar's own Caddy** (calendar v0.12 or older, with Caddy in `/opt/calendar`)? Don't run the commands above: ports 80/443 are taken. Follow "Moving from the calendar's built-in Caddy" in the server-caddy README instead.
+> **Server still has the calendar's own Caddy** (calendar v0.12 or older, with Caddy in `/opt/calendar`)? Don't run the commands above: ports 80/443 are taken. Follow ["Moving from the built-in Caddy"](https://github.com/iinurmi/CS-team-availability-calendar/blob/main/docs/SELF-HOSTING.md#moving-from-the-built-in-caddy-v012-or-older) in the calendar's guide instead.
 
 ## B. Add this app to the server
 

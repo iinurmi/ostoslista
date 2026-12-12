@@ -1,6 +1,6 @@
 # Plan: give Caddy its own home (not inside the calendar)
 
-Status: **code ready, server move not done yet** (updated 2026-12-12).
+Status: **done on the server 2026-12-12**; only the cleanup is left (reminder set for 2026-12-19).
 
 ## Why
 
@@ -20,9 +20,9 @@ Visitors see no difference. Login links, data and addresses stay the same.
 - [x] New repo **server-caddy**: `Caddyfile`, `docker-compose.yml`, `.env.example`, README with set-up, add/remove an app, update, the one-time move, and troubleshooting.
 - [x] Calendar **v0.13.0**: no `caddy` service; the app joins `web` as `calendar`; `deploy/Caddyfile` removed; `SELF-HOSTING.md` sets up server-caddy in step 8; decision 0015 (replaces 0012).
 - [x] Ostoslista and the app template: `docs/HOSTING.md` part A points to server-caddy; reload runs in `/opt/caddy`; decision 0007 (template: 0006).
-- [ ] Push all four repos to GitHub (server-caddy as a new **public** repo, so others can use the calendar too).
-- [ ] Wait for the calendar's GitHub Actions (test + docker) to turn green.
-- [ ] **On the server:** follow "Moving from the calendar's built-in Caddy" in the [server-caddy README](https://github.com/iinurmi/server-caddy#moving-from-the-calendars-built-in-caddy). About 30 s of downtime, keeps the certificates, can be undone (back to calendar v0.12.0).
+- [x] Push all four repos to GitHub (server-caddy as a new **public** repo, so others can use the calendar too).
+- [x] Wait for the calendar's GitHub Actions (test + docker) to turn green.
+- [x] **On the server:** follow ["Moving from the built-in Caddy"](https://github.com/iinurmi/CS-team-availability-calendar/blob/main/docs/SELF-HOSTING.md#moving-from-the-built-in-caddy-v012-or-older) in the calendar's self-hosting guide. About 30 s of downtime, keeps the certificates, can be undone (back to calendar v0.12.0).
 - [ ] A week later: remove the old certificate volumes (step 4 there).
 
 ## From then on
