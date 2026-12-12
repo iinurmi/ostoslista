@@ -5,8 +5,8 @@
 #   2. copy .env.example to .env and set BASE_URL and APP_SLUG
 #   3. docker compose up -d --build
 services:
-  # Named "server", not "app": on the shared "web" network every app's service name is visible,
-  # and the CS calendar's service is called "app". Caddy uses the unique alias below anyway.
+  # Named "server", not the common "app": on the shared "web" network every app's service name
+  # is visible, so a generic name could clash with another app's. Caddy uses the unique alias below.
   server:
     build: .
     restart: unless-stopped
