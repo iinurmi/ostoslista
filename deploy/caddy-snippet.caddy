@@ -1,5 +1,6 @@
-# Add this inside the shared Caddyfile's site block (the one for your domain), ABOVE the
-# catch-all. Replace /my-app with the path from BASE_URL and my-app with APP_SLUG.
+# Route file for the shared Caddy (https://github.com/iinurmi/server-caddy): save it on the server
+# as /opt/caddy-apps/my-app.caddy and reload Caddy. Replace /my-app with the path from BASE_URL
+# and my-app with APP_SLUG.
 # The app strips the path itself, so use "handle", not "handle_path". See docs/HOSTING.md.
 handle /my-app* {
 	reverse_proxy my-app:3000

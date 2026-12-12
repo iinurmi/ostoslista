@@ -47,7 +47,7 @@ npm test
 
 ## Host it
 
-See [docs/HOSTING.md](docs/HOSTING.md). It covers adding the app to a server that already runs the CS calendar (or any other app from this template), backups and updates.
+See [docs/HOSTING.md](docs/HOSTING.md). It covers the shared HTTPS setup the app runs behind ([server-caddy](https://github.com/iinurmi/server-caddy), once per server), adding the app, backups and updates.
 
 ## Project layout
 

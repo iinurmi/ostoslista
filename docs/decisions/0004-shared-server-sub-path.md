@@ -1,6 +1,6 @@
 # 0004. Several apps on one domain, each under a path, behind one Caddy
 
-Date: 2026-12-06 · Status: Accepted
+Date: 2026-12-06 · Status: Accepted (amended by [0007](0007-caddy-in-its-own-repo.md): Caddy now lives in its own repo)
 
 ## Context
 The CS calendar already runs on a Hetzner server at `https://<domain>/cs-kalenteri`, with its own Caddy taking ports 80 and 443. New apps should live on the same server and domain (e.g. `/ostoslista`) without a second server or domain. Only one program can use ports 80/443.

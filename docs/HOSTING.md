@@ -7,53 +7,26 @@ https://example.fi/cs-kalenteri  →  calendar app
 https://example.fi/my-app        →  this app
 ```
 
-One **Caddy** (the web server that handles HTTPS) receives every visit and forwards it to the right app by its path. The apps talk to Caddy over a shared Docker network called `web`. Each app has its own folder in `/opt`, its own database and its own backups.
+One **Caddy** (the web server that handles HTTPS) receives every visit and forwards it to the right app by its path. It isn't part of this app: it's a small shared setup of its own, [server-caddy](https://github.com/iinurmi/server-caddy), in `/opt/caddy` on the server. The apps talk to it over a shared Docker network called `web`. Each app has its own folder in `/opt`, its own database and its own backups, plus one small **route file** in `/opt/caddy-apps`.
 
-> In this app's folder the Docker service is called `server` (not `app` as in the calendar), so commands say `docker compose exec server …`.
+> In this app's folder the Docker service is called `server`, so commands say `docker compose exec server …`.
 
 > **Commands:** *Server* means after you've logged in with `ssh root@YOUR-SERVER-IP`. Replace `my-app` with your app's short name (`APP_SLUG`) everywhere.
 
-## A. One-time: let the shared Caddy serve more than one app
+## A. One-time: the shared Caddy
 
-Do this once per server. If another app from this template already runs there, it's done; skip to B.
+Do this once per server. **If `/opt/caddy` already exists on the server, it's done: skip to B.**
 
-On the CS calendar server, Caddy belongs to the calendar (`/opt/calendar`). It needs three small changes, made **in the calendar repo** (ask Claude in the calendar project to make them and release a new version):
+You need a server with Docker and a domain that points to it. The [CS calendar's self-hosting guide](https://github.com/iinurmi/CS-team-availability-calendar/blob/main/docs/SELF-HOSTING.md), steps 1–4 and 7, walks through both. Then follow **"Set up"** in the [server-caddy README](https://github.com/iinurmi/server-caddy#set-up-once-per-server). In short:
 
-1. `deploy/Caddyfile` loads extra app routes from a folder, and sends everything else to the calendar:
+```bash
+docker network create web; mkdir -p /opt/caddy-apps
+git clone https://github.com/iinurmi/server-caddy.git /opt/caddy && cd /opt/caddy && printf 'DOMAIN=example.fi\n' > .env && docker compose up -d
+```
 
-   ```
-   {$DOMAIN} {
-   	encode gzip
-   	import /etc/caddy/apps/*.caddy
-   	handle {
-   		reverse_proxy app:3000
-   	}
-   }
-   ```
+(`network create` says "already exists" if it was done before. That's fine.)
 
-2. `docker-compose.yml`: the `caddy` service joins the shared network and mounts the folder:
-
-   ```yaml
-   caddy:
-     # ...as before, plus:
-     volumes:
-       - /opt/caddy-apps:/etc/caddy/apps:ro
-     networks: [default, web]
-
-   networks:
-     web:
-       external: true
-   ```
-
-3. Then on the server, create the network and the folder, back up, and update the calendar:
-
-   ```bash
-   docker network create web; mkdir -p /opt/caddy-apps && cd /opt/calendar && docker compose exec -T app node --disable-warning=ExperimentalWarning src/cli.js backup && git pull && docker compose up -d --build
-   ```
-
-   (`network create` says "already exists" if it was done before. That's fine.)
-
-The calendar works exactly as before. Check it on your phone.
+> **Server still has the calendar's own Caddy** (calendar v0.12 or older, with Caddy in `/opt/calendar`)? Don't run the commands above: ports 80/443 are taken. Follow "Moving from the calendar's built-in Caddy" in the server-caddy README instead.
 
 ## B. Add this app to the server
 
@@ -79,10 +52,10 @@ The calendar works exactly as before. Check it on your phone.
 
    `server` should be running and, after ~30 seconds, `healthy`.
 
-4. **Tell Caddy about it.** This creates the route file and reloads Caddy (no downtime for the calendar):
+4. **Tell Caddy about it.** This creates the route file and reloads Caddy (no downtime for the other apps):
 
    ```bash
-   printf 'handle /my-app* {\n\treverse_proxy my-app:3000\n}\n' > /opt/caddy-apps/my-app.caddy && cd /opt/calendar && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+   printf 'handle /my-app* {\n\treverse_proxy my-app:3000\n}\n' > /opt/caddy-apps/my-app.caddy && cd /opt/caddy && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
    ```
 
    Open `https://example.fi/my-app`. You should see the login screen.
@@ -126,16 +99,12 @@ docker compose start server
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `docker compose up` says `set APP_SLUG in .env` | `.env` is missing or incomplete | Redo step B1 |
-| `network web declared as external, but could not be found` | Part A not done on this server | `docker network create web`, then part A |
-| The address shows the **calendar's** login or a 404 | Caddy has no route for this app yet | Step B4; check the path in the `.caddy` file matches `BASE_URL` |
+| `network web declared as external, but could not be found` | Part A not done on this server | Part A |
+| The address shows **another app** (e.g. the calendar's login) or a 404 | Caddy has no route for this app yet | Step B4; check the path in the `.caddy` file matches `BASE_URL` |
 | `502 Bad Gateway` | Caddy can't reach the app | `docker compose ps` in `/opt/my-app` (is it running?), and check that `APP_SLUG` in `.env` matches the name in the `.caddy` file |
 | Old login link doesn't work | A **New link** was made, or `BASE_URL` changed | Admin → **Show link**, or run `create-admin "YourName"` again |
 | Something else | | `docker compose logs server --tail 50` shows what the app is doing |
 
-## Without the shared Caddy
+## A server of its own
 
-To run an app on a server of its own, copy the `caddy` service and `deploy/Caddyfile` from the CS calendar repo into this app's `docker-compose.yml`. Ask Claude to do it.
-
-## Planned: Caddy out of the calendar
-
-Today the shared Caddy lives inside the calendar. A saved plan for giving it its own folder (`/opt/caddy`) is in [plans/move-caddy-out-of-calendar.md](plans/move-caddy-out-of-calendar.md). Not done yet.
+To run this app alone on its own server, do part A there too (the shared Caddy works fine with just one app), then part B. To give the app the whole domain instead of a path, set `BASE_URL` without a path and use `handle {` instead of `handle /my-app* {` in its route file.

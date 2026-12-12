@@ -1,12 +1,12 @@
-# Production, on a server that already runs Caddy (e.g. next to the CS calendar).
+# Production, behind the shared Caddy (https://github.com/iinurmi/server-caddy, in /opt/caddy).
 # This app has NO Caddy of its own: the shared Caddy forwards https://<domain>/<path> to it
 # over the shared Docker network "web". See docs/HOSTING.md.
-#   1. docker network create web        (once per server; ignore "already exists")
+#   1. set up server-caddy             (once per server; see docs/HOSTING.md part A)
 #   2. copy .env.example to .env and set BASE_URL and APP_SLUG
 #   3. docker compose up -d --build
 services:
-  # Named "server", not "app": on the shared "web" network, the name "app" would clash with the
-  # calendar's own service, which Caddy reaches as app:3000.
+  # Named "server", not "app": on the shared "web" network every app's service name is visible,
+  # and the CS calendar's service is called "app". Caddy uses the unique alias below anyway.
   server:
     build: .
     restart: unless-stopped
