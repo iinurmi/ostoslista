@@ -12,6 +12,11 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.6.1] – 2026-12-15
+
+### Fixed
+- **The line you are typing on no longer hides behind the phone keyboard.** When adding several items at the end of a long list, the "+ List item" line now stays just above the keyboard after each new item (also the "Add to …" line of named lists). Before, on iPhone the page could not scroll far enough, so the line slipped under the keyboard.
+
 ## [0.6.0] – 2026-12-15
 
 ### Added

@@ -241,8 +241,7 @@ async function homeView() {
     if (e.key === 'Enter') { e.preventDefault(); addLine(newLine, true); }
   });
   newLine.addEventListener('blur', () => addLine(newLine, false));
-  // Phones open the keyboard after focus; bring the line above it once the keyboard is up.
-  newLine.addEventListener('focus', () => setTimeout(() => keepLineVisible(newLine), 350));
+  stayAboveKeyboard(newLine);
 
   return h('div', {}, listChips(render), stores,
     h('div', { class: 'card listcard' + (list.sorted ? '' : ' plain') },
@@ -285,6 +284,34 @@ function drawList() {
     window.scrollBy(0, line.getBoundingClientRect().top - before);
     keepLineVisible(line);
   }
+}
+
+/**
+ * While `input` has the focus, keeps it above the phone keyboard. On iPhone the keyboard covers the
+ * page instead of shrinking it, so near the end of the list the page could not scroll far enough:
+ * we add empty room at the bottom (about the keyboard's height) while typing, and check again
+ * whenever the keyboard opens or changes height.
+ */
+function stayAboveKeyboard(input) {
+  const vv = window.visualViewport;
+  const check = () => {
+    if (document.activeElement !== input) return;
+    const keyboard = vv ? Math.max(0, window.innerHeight - vv.height) : 0;
+    // Before the keyboard has opened its height is unknown: reserve half the screen meanwhile.
+    document.body.style.paddingBottom = `${Math.max(keyboard, window.innerHeight / 2) + 80}px`;
+    keepLineVisible(input);
+  };
+  input.dataset.keepUp = '1';
+  input.addEventListener('focus', () => {
+    vv?.addEventListener('resize', check);
+    check();
+    setTimeout(check, 350); // phones open the keyboard just after the focus
+  });
+  input.addEventListener('blur', () => {
+    vv?.removeEventListener('resize', check);
+    // Another line may have the focus by now (Enter jumps to the next one): leave its room alone.
+    setTimeout(() => { if (!document.activeElement?.dataset?.keepUp) document.body.style.paddingBottom = ''; }, 0);
+  });
 }
 
 function keepLineVisible(line) {
@@ -498,6 +525,7 @@ function subBody() {
     };
     line.addEventListener('focus', () => { S.editing = S.editing ?? 'sub'; });
     line.addEventListener('blur', () => { if (S.editing === 'sub') S.editing = null; });
+    stayAboveKeyboard(line);
     line.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } });
     card.append(h('div', { class: 'item newrow subnew' }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), line));
 
