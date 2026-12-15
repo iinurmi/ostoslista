@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.6.0] – 2026-12-15
+
 ### Added
 - **Lists for later inside a tab.** Not buying something this time? Make a list like "Later" or "Joulu" with **+ New list** under the shopping list, then tap an item's ⠿ handle and choose the list (or drag the item onto it). These lists stay folded under the active list and are not touched by "Shopping done". Tap ↑ to bring one item back, or **Add all to active list** to bring the whole list over (items already on the active list are not doubled). Anyone can make, rename or delete these lists. Deleting a list also deletes its items. **⚠️ Deploy:** adds a database migration (v3), which runs by itself when the server starts. Take a backup first as usual.
 
