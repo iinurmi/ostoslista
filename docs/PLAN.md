@@ -68,6 +68,9 @@ Suggestions based on purchase rhythm, "describe a meal → add ingredients" with
 - **Apteekki** is a plain list, no categories or sorting for now.
 - **Server:** the Hetzner server is already running another app behind a shared Caddy. Ostoslista is added next to it (see docs/HOSTING.md).
 
+## Named lists inside a tab (2026-12-15)
+Things we don't buy on this trip (potatoes for Christmas) go to a **named list** in the same tab, such as "Later" or "Joulu". Named lists are folded under the active list and are skipped by "Shopping done". Move one item back with ↑, or the whole list with "Add all to active list". No return dates: we would not remember to set them. See decision 0008.
+
 ## Status
 Phase 1 built (2026-12-06), not yet deployed. Category order is edited with ↑/↓ buttons, and items are moved between categories from the item's edit panel (drag-and-drop may come later).
 

@@ -235,3 +235,17 @@ body.is-dragging { user-select: none; -webkit-user-select: none; overscroll-beha
 .word.learned { border-color: var(--accent); }
 .word .x { background: none; border: 0; color: var(--muted); padding: 2px 6px; font-size: 15px; line-height: 1; }
 .listcard.plain .newrow .plus { margin-left: 0; }
+
+/* Named lists inside a tab ("Later", "Joulu"), under the active list */
+.sublist { padding: 0; overflow: hidden; }
+.subhead { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 12px; text-align: left; min-height: 48px; }
+.subname { font-weight: 700; }
+.chev { color: var(--muted); }
+.sublist .items, .sublist .subnew, .sublist .subactions, .sublist .subrename { padding: 0 12px; }
+.sublist .subactions, .sublist .subrename { padding-bottom: 12px; padding-top: 4px; }
+.sublist .item .x { flex: none; background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 6px 8px; }
+.sublist .item .up { flex: none; width: 36px; }
+.sublist .subnew .plus { margin-left: 0; width: 36px; }
+.newsub { margin: 4px 0 16px; }
+.newsub form { flex: 1; }
+.hint.sublisthint { margin: 8px 0 4px; }

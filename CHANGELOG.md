@@ -12,6 +12,9 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+### Added
+- **Lists for later inside a tab.** Not buying something this time? Make a list like "Later" or "Joulu" with **+ New list** under the shopping list, then tap an item's ⠿ handle and choose the list (or drag the item onto it). These lists stay folded under the active list and are not touched by "Shopping done". Tap ↑ to bring one item back, or **Add all to active list** to bring the whole list over (items already on the active list are not doubled). Anyone can make, rename or delete these lists. Deleting a list also deletes its items. **⚠️ Deploy:** adds a database migration (v3), which runs by itself when the server starts. Take a backup first as usual.
+
 ### Changed
 - **Hosting docs: HTTPS now comes from a shared setup of its own.** The Caddy that handles HTTPS moves out of the CS calendar into a small repo, [server-caddy](https://github.com/iinurmi/server-caddy), in `/opt/caddy` on the server. `docs/HOSTING.md` now says to set it up once per server, and the reload command is now run in `/opt/caddy`. The app itself is unchanged. See [decision 0007](docs/decisions/0007-caddy-in-its-own-repo.md). **⚠️ Deploy:** nothing for this app. The server move is done once, with the calendar v0.13.0 update ("Moving from the built-in Caddy" in the calendar's self-hosting guide).
 

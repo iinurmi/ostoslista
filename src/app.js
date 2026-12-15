@@ -235,17 +235,41 @@ export function createApp({ db, config }) {
        ON CONFLICT(word) DO UPDATE SET category_id = excluded.category_id, learned = 1, created_by = excluded.created_by`,
     ).run(word, categoryId, memberId);
   }
-  function addItem(list, text, qty, memberId, keywords) {
+  function addItem(list, text, qty, memberId, keywords, sublistId = null) {
     if (q('SELECT COUNT(*) n FROM list_items WHERE list_id = ?').get(list.id).n >= 500) {
       throw new HttpError(409, 'the list is full (500 items)');
     }
     const c = classify(list, text, keywords);
     const { lastInsertRowid } = q(
-      'INSERT INTO list_items (list_id, text, qty, category_id, suggestion, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(list.id, text, qty, c.categoryId, c.suggestion, memberId);
+      'INSERT INTO list_items (list_id, sublist_id, text, qty, category_id, suggestion, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(list.id, sublistId, text, qty, c.categoryId, c.suggestion, memberId);
     return Number(lastInsertRowid);
   }
-  const ITEM_COLS = `i.id, i.text, i.qty, i.category_id, i.suggestion, i.checked, i.checked_at, i.created_at,
+  // Named lists inside a tab ("Later", "Joulu"). Items with sublist_id NULL are on the tab's active list.
+  const getSublist = (id) => {
+    const s = q('SELECT id, list_id, name, position FROM sublists WHERE id = ?').get(Number(id));
+    if (!s) throw new HttpError(404, 'list not found');
+    return s;
+  };
+  /** Checks a sublist_id from a request: null (= active list) or a named list of this tab. */
+  const cleanSublistId = (v, list) => {
+    if (v === null) return null;
+    if (!Number.isInteger(v)) throw bad('sublist_id must be a list id or null');
+    const s = q('SELECT id, list_id FROM sublists WHERE id = ?').get(v);
+    if (!s || s.list_id !== list.id) throw bad('unknown list');
+    return s.id;
+  };
+  /** Name of another list in this tab that already has an item with the same name (to warn about doubles). */
+  const sameNameElsewhere = (listId, text, sublistId, exceptId) => {
+    const key = normalizeText(text);
+    const rows = q(
+      `SELECT i.text, s.name FROM list_items i LEFT JOIN sublists s ON s.id = i.sublist_id
+       WHERE i.list_id = ? AND i.checked = 0 AND i.id != ? AND i.sublist_id IS NOT ?`,
+    ).all(listId, exceptId, sublistId);
+    const hit = rows.find((r) => normalizeText(r.text) === key);
+    return hit ? hit.name ?? 'the active list' : null;
+  };
+  const ITEM_COLS = `i.id, i.text, i.qty, i.category_id, i.suggestion, i.checked, i.checked_at, i.created_at, i.sublist_id,
     a.name AS created_by_name, c.name AS checked_by_name`;
   const itemView = (id) => {
     const it = q(
@@ -270,20 +294,25 @@ export function createApp({ db, config }) {
   route('GET', '/api/lists/:id', (ctx) => {
     requireMember(ctx);
     const list = getList(ctx.params.id);
-    const rows = q(
+    const all = q(
       `SELECT ${ITEM_COLS} FROM list_items i LEFT JOIN members a ON a.id = i.created_by
        LEFT JOIN members c ON c.id = i.checked_by WHERE i.list_id = ? ORDER BY i.id`,
     ).all(list.id).map((it) => ({ ...it, checked: Boolean(it.checked) }));
+    const rows = all.filter((i) => i.sublist_id === null);
     const open = rows.filter((i) => !i.checked);
     const checked = rows.filter((i) => i.checked).sort((a, b) => String(a.checked_at).localeCompare(String(b.checked_at)) || a.id - b.id);
-    let groups;
-    if (list.sorted) {
-      groups = groupItems(open, list.store_id ? storeOrder(list.store_id) : [], categoryMap());
-    } else {
-      groups = open.length ? [{ categoryId: null, name: null, items: open }] : [];
-    }
     const order = list.sorted && list.store_id ? storeOrder(list.store_id) : [];
-    return { list: { ...list, sorted: Boolean(list.sorted) }, order, groups, checked };
+    const cats = categoryMap();
+    // Sorted tabs: grouped under headings. Plain tabs: one group without a heading, in the order added.
+    const group = (items) => {
+      if (list.sorted) return groupItems(items, order, cats);
+      return items.length ? [{ categoryId: null, name: null, items }] : [];
+    };
+    const groups = group(open);
+    // Named lists show as one flat list each, still in the store's walking order.
+    const sublists = q('SELECT id, name FROM sublists WHERE list_id = ? ORDER BY position, id').all(list.id)
+      .map((s) => ({ ...s, items: group(all.filter((i) => i.sublist_id === s.id)).flatMap((g) => g.items) }));
+    return { list: { ...list, sorted: Boolean(list.sorted) }, order, groups, checked, sublists };
   });
 
   // Switch store (re-sorts the list, and "Shopping done" records this store).
@@ -297,16 +326,67 @@ export function createApp({ db, config }) {
     return { ok: true };
   });
 
-  // Add an item: "2 maito" -> maito, qty 2, category Maidot.
+  // Add an item: "2 maito" -> maito, qty 2, category Maidot. sublist_id: add to a named list instead of the active one.
+  // `elsewhere` names another list of the tab that already has this item, so the app can say so.
   route('POST', '/api/lists/:id/items', (ctx) => {
     const m = requireMember(ctx);
     const list = getList(ctx.params.id);
     const parsed = parseItemInput(ctx.body.text);
     const qty = ctx.body.qty !== undefined ? cleanQty(ctx.body.qty) : parsed.qty;
-    return { item: itemView(addItem(list, parsed.text, qty, m.id)) };
+    const sublistId = ctx.body.sublist_id === undefined ? null : cleanSublistId(ctx.body.sublist_id, list);
+    const id = addItem(list, parsed.text, qty, m.id, undefined, sublistId);
+    return { item: itemView(id), elsewhere: sameNameElsewhere(list.id, parsed.text, sublistId, id) };
   });
 
-  // Edit an item: line (as typed), text, qty, checked, or category_id (null = Muut). A new category is remembered for the word.
+  // Named lists of a tab: create, rename, delete, and "add all to the active list".
+  route('POST', '/api/lists/:id/sublists', (ctx) => {
+    requireMember(ctx);
+    const list = getList(ctx.params.id);
+    const name = cleanName(ctx.body.name);
+    if (q('SELECT 1 FROM sublists WHERE list_id = ? AND name = ?').get(list.id, name)) throw new HttpError(409, 'a list with that name already exists');
+    if (q('SELECT COUNT(*) n FROM sublists WHERE list_id = ?').get(list.id).n >= 20) throw new HttpError(409, 'too many lists (20)');
+    const { p } = q('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM sublists WHERE list_id = ?').get(list.id);
+    const id = Number(q('INSERT INTO sublists (list_id, name, position) VALUES (?, ?, ?)').run(list.id, name, p).lastInsertRowid);
+    return { sublist: getSublist(id) };
+  });
+  route('PATCH', '/api/sublists/:id', (ctx) => {
+    requireMember(ctx);
+    const s = getSublist(ctx.params.id);
+    const name = cleanName(ctx.body.name);
+    if (q('SELECT 1 FROM sublists WHERE list_id = ? AND name = ? AND id != ?').get(s.list_id, name, s.id)) {
+      throw new HttpError(409, 'a list with that name already exists');
+    }
+    q('UPDATE sublists SET name = ? WHERE id = ?').run(name, s.id);
+    return { sublist: getSublist(s.id) };
+  });
+  // Deleting a named list deletes the items on it.
+  route('DELETE', '/api/sublists/:id', (ctx) => {
+    requireMember(ctx);
+    q('DELETE FROM sublists WHERE id = ?').run(getSublist(ctx.params.id).id);
+    return { ok: true };
+  });
+  // Moves every item of a named list to the active list. Items already on the active list are not doubled.
+  route('POST', '/api/sublists/:id/activate', (ctx) => {
+    requireMember(ctx);
+    const s = getSublist(ctx.params.id);
+    const moved = tx(db, () => {
+      const active = new Set(q('SELECT text FROM list_items WHERE list_id = ? AND sublist_id IS NULL AND checked = 0').all(s.list_id)
+        .map((r) => normalizeText(r.text)));
+      let n = 0;
+      for (const it of q('SELECT id, text FROM list_items WHERE sublist_id = ? ORDER BY id').all(s.id)) {
+        const key = normalizeText(it.text);
+        if (active.has(key)) { q('DELETE FROM list_items WHERE id = ?').run(it.id); continue; }
+        active.add(key);
+        q("UPDATE list_items SET sublist_id = NULL, updated_at = datetime('now') WHERE id = ?").run(it.id);
+        n++;
+      }
+      return n;
+    });
+    return { moved };
+  });
+
+  // Edit an item: line (as typed), text, qty, checked, category_id (null = Muut), or sublist_id (null = the active list).
+  // A new category is remembered for the word. Moving to a named list takes the item out of the cart.
   route('PATCH', '/api/items/:id', (ctx) => {
     const m = requireMember(ctx);
     const it = getItem(ctx.params.id);
@@ -319,9 +399,11 @@ export function createApp({ db, config }) {
       b.text = parsed.text;
       b.qty = parsed.qty ?? '';
     }
-    if (['text', 'qty', 'checked', 'category_id'].every((k) => b[k] === undefined)) {
-      throw bad('line, text, qty, checked or category_id is required');
+    if (['text', 'qty', 'checked', 'category_id', 'sublist_id'].every((k) => b[k] === undefined)) {
+      throw bad('line, text, qty, checked, category_id or sublist_id is required');
     }
+    const sublistId = b.sublist_id !== undefined ? cleanSublistId(b.sublist_id, list) : it.sublist_id;
+    if (sublistId !== null && b.checked === true) throw bad('items on a named list cannot be checked');
     if (b.checked !== undefined && typeof b.checked !== 'boolean') throw bad('checked must be true/false');
     if (b.category_id !== undefined && b.category_id !== null) {
       if (!Number.isInteger(b.category_id) || !q('SELECT 1 FROM categories WHERE id = ?').get(b.category_id)) throw bad('unknown category');
@@ -340,6 +422,10 @@ export function createApp({ db, config }) {
       }
       q("UPDATE list_items SET text = ?, qty = ?, category_id = ?, suggestion = ?, updated_at = datetime('now') WHERE id = ?")
         .run(text, qty, categoryId, suggestion, it.id);
+      if (sublistId !== it.sublist_id) {
+        q('UPDATE list_items SET sublist_id = ? WHERE id = ?').run(sublistId, it.id);
+        if (sublistId !== null) q('UPDATE list_items SET checked = 0, checked_by = NULL, checked_at = NULL WHERE id = ?').run(it.id);
+      }
       if (b.checked !== undefined && b.checked !== Boolean(it.checked)) {
         if (b.checked) q("UPDATE list_items SET checked = 1, checked_by = ?, checked_at = datetime('now') WHERE id = ?").run(m.id, it.id);
         else q('UPDATE list_items SET checked = 0, checked_by = NULL, checked_at = NULL WHERE id = ?').run(it.id);
@@ -423,7 +509,7 @@ export function createApp({ db, config }) {
     const added = tx(db, () => {
       let items = q('SELECT id, text, qty FROM trip_items WHERE trip_id = ? ORDER BY id').all(trip.id);
       if (ids) items = items.filter((i) => ids.includes(i.id));
-      const onList = new Set(q('SELECT text FROM list_items WHERE list_id = ? AND checked = 0').all(list.id).map((r) => normalizeText(r.text)));
+      const onList = new Set(q('SELECT text FROM list_items WHERE list_id = ? AND sublist_id IS NULL AND checked = 0').all(list.id).map((r) => normalizeText(r.text)));
       const keywords = keywordMap();
       let n = 0;
       for (const i of items) {

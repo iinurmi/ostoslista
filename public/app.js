@@ -3,7 +3,7 @@
 
 const S = {
   me: null, settings: null, today: null, tab: 'home',
-  lists: [], stores: [], categories: [], listId: null, data: null, dataJson: '', editing: null, openTrip: null, adminStore: null, openCat: null,
+  lists: [], stores: [], categories: [], listId: null, data: null, dataJson: '', editing: null, openSubs: new Set(), openTrip: null, adminStore: null, openCat: null,
 };
 const POLL_MS = 4000;
 
@@ -193,7 +193,7 @@ function listChips(onPick) {
   if (S.lists.length < 2) return null;
   return h('div', { class: 'chips', role: 'tablist' }, S.lists.map((l) => h('button', {
     class: 'chip' + (l.id === S.listId ? ' active' : ''), role: 'tab', 'aria-selected': String(l.id === S.listId),
-    onclick: () => { S.listId = l.id; S.editing = null; S.openTrip = null; localStorage.setItem('listId', l.id); onPick(); },
+    onclick: () => { S.listId = l.id; S.editing = null; S.openTrip = null; S.openSubs.clear(); localStorage.setItem('listId', l.id); onPick(); },
   }, l.name)));
 }
 
@@ -248,7 +248,8 @@ async function homeView() {
     h('div', { class: 'card listcard' + (list.sorted ? '' : ' plain') },
       h('div', { id: 'openSlot' }, openBody()),
       h('div', { class: 'item newrow', onclick: () => newLine.focus() }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), newLine)),
-    h('div', { id: 'cartSlot' }, cartBody()));
+    h('div', { id: 'cartSlot' }, cartBody()),
+    h('div', { id: 'subSlot' }, subBody()));
 }
 
 async function addLine(input, keepFocus) {
@@ -258,6 +259,7 @@ async function addLine(input, keepFocus) {
   try {
     const r = await api('POST', `/api/lists/${S.listId}/items`, { text });
     S.flash = r.item.id;
+    if (r.elsewhere) toast(`Note: ${r.item.text} is also on ${r.elsewhere}`);
   } catch (e) {
     if (!input.value) input.value = text;
     return toast(e.message, true);
@@ -277,6 +279,7 @@ function drawList() {
   const before = typing ? line.getBoundingClientRect().top : 0;
   $('openSlot')?.replaceChildren(...openBody());
   $('cartSlot')?.replaceChildren(...cartBody());
+  $('subSlot')?.replaceChildren(...subBody());
   S.flash = null;
   if (typing) {
     window.scrollBy(0, line.getBoundingClientRect().top - before);
@@ -345,8 +348,8 @@ async function refresh() { await fetchList(); drawList(); }
 function itemRow(it) {
   const li = h('li', { class: 'item' + (it.checked ? ' done' : '') + (S.flash === it.id ? ' flash' : ''), 'data-id': it.id });
   const sorted = S.data.list.sorted;
-  if (!it.checked && sorted) {
-    const grip = h('button', { class: 'handle', 'aria-label': `Move ${it.text} to another heading`, title: 'Drag to another heading, or tap to choose' }, '⠿');
+  if (!it.checked && (sorted || S.data.sublists.length)) {
+    const grip = h('button', { class: 'handle', 'aria-label': `Move ${it.text}`, title: 'Drag to another heading or list, or tap to choose' }, '⠿');
     li.append(grip);
     dragFrom(grip, li, { kind: 'item', item: it });
   }
@@ -411,19 +414,141 @@ async function moveItem(it, categoryId, label) {
 /** Tapping the handle: choose a heading from all categories (also ones not on the list now). */
 function openPicker(it, li) {
   document.querySelectorAll('.picker').forEach((p) => p.remove());
-  const sel = h('select', { 'aria-label': `Heading for ${it.text}` },
-    h('option', { value: '', selected: it.category_id === null }, 'Muut (not sorted)'),
-    storeOrderCategories().map((c) => h('option', { value: c.id, selected: c.id === it.category_id }, c.name)));
   const close = () => { S.editing = null; box.remove(); };
-  const box = h('div', { class: 'picker' }, h('label', { text: `Move “${it.text}” to` }), sel,
-    h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, 'Cancel')));
-  sel.addEventListener('change', run(async () => {
-    S.editing = null;
-    await moveItem(it, sel.value ? Number(sel.value) : null, sel.selectedOptions[0].textContent);
-  }));
+  const box = h('div', { class: 'picker' });
+  let sel = null;
+  if (S.data.list.sorted) {
+    sel = h('select', { 'aria-label': `Heading for ${it.text}` },
+      h('option', { value: '', selected: it.category_id === null }, 'Muut (not sorted)'),
+      storeOrderCategories().map((c) => h('option', { value: c.id, selected: c.id === it.category_id }, c.name)));
+    sel.addEventListener('change', run(async () => {
+      S.editing = null;
+      await moveItem(it, sel.value ? Number(sel.value) : null, sel.selectedOptions[0].textContent);
+    }));
+    box.append(h('label', { text: `Move “${it.text}” to heading` }), sel);
+  }
+  if (S.data.sublists.length) {
+    box.append(h('label', { text: `Not this time? Move “${it.text}” to list` }),
+      h('div', { class: 'row' }, S.data.sublists.map((s) => h('button', { class: 'btn small', onclick: run(async () => {
+        S.editing = null;
+        await moveToSublist(it, s);
+      }) }, s.name))));
+  }
+  box.append(h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, 'Cancel')));
   S.editing = it.id; // pause the auto-refresh while choosing
   li.append(box);
-  sel.focus();
+  (sel || box.querySelector('button'))?.focus();
+}
+
+async function moveToSublist(it, s) {
+  await api('PATCH', `/api/items/${it.id}`, { sublist_id: s.id });
+  toast(`${it.text} → ${s.name} ✓`);
+  await refresh();
+}
+
+/**
+ * The tab's named lists ("Later", "Joulu") under the active list. Each is folded until tapped.
+ * Items here are not shopped: move them back one by one (↑) or all at once.
+ */
+function subBody() {
+  const { sublists } = S.data;
+  const out = sublists.map((s) => {
+    const open = S.openSubs.has(s.id);
+    const card = h('section', { class: 'card sublist' + (open ? ' open' : ''), 'data-sub': s.id });
+    card.append(h('button', { class: 'subhead', 'aria-expanded': String(open), onclick: () => {
+      if (open) S.openSubs.delete(s.id); else S.openSubs.add(s.id);
+      drawList();
+    } },
+      h('span', { class: 'subname', text: s.name }),
+      h('span', { class: 'badge', text: String(s.items.length) }),
+      h('span', { class: 'spacer' }),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, open ? '▾' : '▸')));
+    if (!open) return card;
+
+    card.append(h('ul', { class: 'items' }, s.items.map((it) => h('li', { class: 'item' + (S.flash === it.id ? ' flash' : '') },
+      h('button', { class: 'btn small up', 'aria-label': `Move ${it.text} to the active list`, title: 'Move to the active list', onclick: run(async () => {
+        await api('PATCH', `/api/items/${it.id}`, { sublist_id: null });
+        toast(`${it.text} → active list ✓`);
+        await refresh();
+      }) }, '↑'),
+      h('span', { class: 'text static' }, h('span', { text: it.text }), it.qty ? h('span', { class: 'qty', text: it.qty }) : null),
+      h('button', { class: 'x', 'aria-label': `Delete ${it.text}`, onclick: run(async () => {
+        await api('DELETE', `/api/items/${it.id}`);
+        await refresh();
+      }) }, '×')))));
+
+    // Add straight to this list. Pauses the auto-refresh while typing, like the main list.
+    const line = h('input', { type: 'text', class: 'line', id: `subLine${s.id}`, placeholder: `Add to ${s.name}`, maxlength: 120,
+      autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterkeyhint: 'enter', 'aria-label': `New item on ${s.name}` });
+    const addSub = async () => {
+      const text = line.value;
+      if (!text.trim()) return;
+      line.value = '';
+      try {
+        const r = await api('POST', `/api/lists/${S.listId}/items`, { text, sublist_id: s.id });
+        S.flash = r.item.id;
+        if (r.elsewhere) toast(`Note: ${r.item.text} is also on ${r.elsewhere}`);
+      } catch (e) {
+        line.value = text;
+        return toast(e.message, true);
+      }
+      S.editing = null;
+      await refresh();
+      $(`subLine${s.id}`)?.focus({ preventScroll: true });
+    };
+    line.addEventListener('focus', () => { S.editing = S.editing ?? 'sub'; });
+    line.addEventListener('blur', () => { if (S.editing === 'sub') S.editing = null; });
+    line.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } });
+    card.append(h('div', { class: 'item newrow subnew' }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), line));
+
+    const name = h('input', { type: 'text', value: s.name, maxlength: 32, required: true, 'aria-label': 'List name' });
+    const actions = h('div', { class: 'row subactions' },
+      s.items.length ? h('button', { class: 'btn small primary', onclick: run(async () => {
+        const r = await api('POST', `/api/sublists/${s.id}/activate`);
+        S.openSubs.delete(s.id);
+        toast(`${r.moved} moved to the active list ✓`);
+        await refresh();
+      }) }, 'Add all to active list') : null,
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small', onclick: () => {
+        const form = h('form', { class: 'row subrename', onsubmit: run(async () => {
+          await api('PATCH', `/api/sublists/${s.id}`, { name: name.value });
+          toast('Renamed ✓');
+          await refresh();
+        }) }, h('div', { class: 'spacer' }, name), h('button', { class: 'btn small primary', type: 'submit' }, 'Save'));
+        actions.replaceWith(form);
+        name.focus();
+      } }, 'Rename'),
+      confirmButton('Delete', s.items.length ? `Delete list + ${s.items.length} items?` : 'Delete list?', 'btn small danger', run(async () => {
+        await api('DELETE', `/api/sublists/${s.id}`);
+        S.openSubs.delete(s.id);
+        await refresh();
+      })));
+    card.append(actions);
+    return card;
+  });
+
+  // "+ New list": a small button that opens a name field.
+  const slot = h('div', { class: 'row newsub' });
+  const showForm = () => {
+    const name = h('input', { type: 'text', placeholder: 'List name, e.g. Later', maxlength: 32, required: true, 'aria-label': 'New list name' });
+    name.addEventListener('focus', () => { S.editing = S.editing ?? 'sub'; });
+    name.addEventListener('blur', () => { if (S.editing === 'sub') S.editing = null; });
+    slot.replaceChildren(h('form', { class: 'row', onsubmit: run(async () => {
+      const r = await api('POST', `/api/lists/${S.listId}/sublists`, { name: name.value });
+      S.editing = null;
+      S.openSubs.add(r.sublist.id);
+      toast(`List ${r.sublist.name} added ✓`);
+      await refresh();
+    }) }, h('div', { class: 'spacer' }, name), h('button', { class: 'btn small primary', type: 'submit' }, 'Add'),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { S.editing = null; slot.replaceChildren(newBtn); } }, 'Cancel')));
+    name.focus();
+  };
+  const newBtn = h('button', { class: 'btn small', onclick: showForm }, '+ New list');
+  slot.append(newBtn);
+  if (!sublists.length) out.push(h('p', { class: 'hint small sublisthint', text: 'Not buying something this time? Make a list like “Later” and move it there.' }));
+  out.push(slot);
+  return out;
 }
 
 /**
@@ -448,11 +573,13 @@ function dragFrom(handle, source, what) {
     const clearMark = () => document.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
     const findTarget = (x, y) => {
       clearMark();
-      const el = document.elementFromPoint(x, y)?.closest(what.kind === 'order' ? 'li[data-cat]' : '.group');
+      const el = document.elementFromPoint(x, y)?.closest(what.kind === 'order' ? 'li[data-cat]' : what.kind === 'item' ? '.group, .sublist' : '.group');
       target = null;
-      if (!el || !(what.kind === 'order' ? what.list : $('openSlot')).contains(el)) return;
+      if (!el) return;
+      if (what.kind === 'order' ? !what.list.contains(el) : !($('openSlot').contains(el) || (what.kind === 'item' && $('subSlot')?.contains(el)))) return;
       if (what.kind === 'item') {
-        if (el === source.closest('.group')) return;
+        if (el === source.closest('.group') && !el.dataset.sub) return;
+        if (!el.dataset.sub && !S.data.list.sorted) return; // plain tabs have no headings to move to
         target = el;
         el.classList.add('drop-into');
       } else {
@@ -499,6 +626,11 @@ function dragFrom(handle, source, what) {
       source.classList.remove('dragging');
       document.body.classList.remove('is-dragging');
       if (!target) return;
+      if (target.dataset.sub) {
+        const s = S.data.sublists.find((x) => x.id === Number(target.dataset.sub));
+        if (s) await moveToSublist(what.item, s);
+        return;
+      }
       const cat = target.dataset.cat === '' ? null : Number(target.dataset.cat);
       if (what.kind === 'item') {
         await moveItem(what.item, cat, target.querySelector('.grouphead span')?.textContent || 'Muut');

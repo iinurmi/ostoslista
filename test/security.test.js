@@ -22,7 +22,8 @@ test('API requires login', async () => {
     assert.equal((await t.req('GET', p)).status, 401, p);
   }
   for (const [m, p] of [['PATCH', '/api/me'], ['POST', '/api/me/link'], ['POST', '/api/lists/1/items'], ['PATCH', '/api/items/1'],
-    ['DELETE', '/api/items/1'], ['PATCH', '/api/lists/1'], ['POST', '/api/lists/1/done'], ['POST', '/api/trips/1/readd']]) {
+    ['DELETE', '/api/items/1'], ['PATCH', '/api/lists/1'], ['POST', '/api/lists/1/done'], ['POST', '/api/trips/1/readd'],
+    ['POST', '/api/lists/1/sublists'], ['PATCH', '/api/sublists/1'], ['DELETE', '/api/sublists/1'], ['POST', '/api/sublists/1/activate']]) {
     assert.equal((await t.req(m, p, { body: {} })).status, 401, `${m} ${p}`);
   }
 });

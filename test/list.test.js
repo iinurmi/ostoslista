@@ -246,3 +246,75 @@ test('admin: tabs can be added, renamed, switched to sorted and deleted', async 
   assert.equal((await admin('DELETE', `/api/admin/lists/${id}`, {})).status, 200);
   assert.equal(t.db.prepare('SELECT 1 FROM list_items WHERE id = ?').get(it.id), undefined);
 });
+
+test('named lists: park items for later, then add them back to the active list', async () => {
+  clearList();
+  t.db.prepare('DELETE FROM sublists').run();
+  const anon = await t.req('POST', `/api/lists/${groceries.id}/sublists`, { body: { name: 'Later' } });
+  assert.equal(anon.status, 401);
+  // any member can make a named list (no admin needed)
+  const r = await t.req('POST', `/api/lists/${groceries.id}/sublists`, { cookie: aCookie, body: { name: 'Later' } });
+  assert.equal(r.status, 200, r.text);
+  const later = r.json.sublist;
+  assert.equal((await t.req('POST', `/api/lists/${groceries.id}/sublists`, { cookie: bCookie, body: { name: 'later' } })).status, 409);
+  assert.equal((await t.req('POST', `/api/lists/${groceries.id}/sublists`, { cookie: bCookie, body: { name: '' } })).status, 400);
+  const joulu = (await t.req('POST', `/api/lists/${groceries.id}/sublists`, { cookie: bCookie, body: { name: 'Joulu' } })).json.sublist;
+  // the same name is fine on another tab
+  const aptLater = (await t.req('POST', `/api/lists/${apteekki.id}/sublists`, { cookie: aCookie, body: { name: 'Later' } })).json.sublist;
+  assert.ok(aptLater.id);
+
+  const maito = (await add(aCookie, 'maito')).json.item;
+  const peruna = (await add(aCookie, '2 kg peruna')).json.item;
+  await patch(peruna.id, { checked: true }); // even an item in the cart can be parked
+  const moved = await patch(peruna.id, { sublist_id: later.id });
+  assert.equal(moved.status, 200, moved.text);
+  assert.equal(moved.json.item.sublist_id, later.id);
+  assert.equal(moved.json.item.checked, false, 'parking takes it out of the cart');
+  assert.equal((await patch(peruna.id, { checked: true })).status, 400, 'parked items cannot be ticked');
+  assert.equal((await patch(peruna.id, { sublist_id: 99999 })).status, 400);
+  assert.equal((await patch(maito.id, { sublist_id: aptLater.id })).status, 400, 'not a list of this tab');
+  assert.equal((await patch(maito.id, { sublist_id: 'later' })).status, 400);
+
+  // add straight to a named list; adding a double says where the other one is
+  const kinkku = (await t.req('POST', `/api/lists/${groceries.id}/items`, { cookie: bCookie, body: { text: 'kinkku', sublist_id: joulu.id } })).json;
+  assert.equal(kinkku.item.sublist_id, joulu.id);
+  assert.equal(kinkku.elsewhere, null);
+  assert.equal((await add(aCookie, 'peruna')).json.elsewhere, 'Later');
+  assert.equal((await t.req('POST', `/api/lists/${groceries.id}/items`, { cookie: aCookie, body: { text: 'x', sublist_id: aptLater.id } })).status, 400);
+
+  // the active list shows only active items; named lists come separately
+  let list = await getList(bCookie);
+  const activeTexts = list.groups.flatMap((g) => g.items.map((i) => i.text)).sort();
+  assert.deepEqual(activeTexts, ['maito', 'peruna']);
+  assert.deepEqual(list.sublists.map((s) => [s.name, s.items.map((i) => i.text)]), [['Later', ['peruna']], ['Joulu', ['kinkku']]]);
+  assert.equal(list.sublists[0].items[0].qty, '2 kg');
+
+  // Shopping done leaves named lists alone
+  await patch(maito.id, { checked: true });
+  assert.equal((await t.req('POST', `/api/lists/${groceries.id}/done`, { cookie: aCookie, body: {} })).status, 200);
+  list = await getList();
+  assert.equal(list.sublists[0].items.length, 1);
+
+  // "Add all to active list": peruna is already active, so it is not doubled
+  const act = await t.req('POST', `/api/sublists/${later.id}/activate`, { cookie: bCookie, body: {} });
+  assert.equal(act.status, 200, act.text);
+  assert.equal(act.json.moved, 0);
+  assert.equal(t.db.prepare("SELECT COUNT(*) n FROM list_items WHERE text = 'peruna'").get().n, 1);
+  assert.equal((await t.req('POST', `/api/sublists/${joulu.id}/activate`, { cookie: aCookie, body: {} })).json.moved, 1);
+  list = await getList();
+  assert.ok(list.groups.flatMap((g) => g.items).some((i) => i.text === 'kinkku'));
+  assert.deepEqual(list.sublists.map((s) => s.items.length), [0, 0]);
+
+  // moving one back by hand
+  await patch(kinkku.item.id, { sublist_id: joulu.id });
+  assert.equal((await patch(kinkku.item.id, { sublist_id: null })).json.item.sublist_id, null);
+
+  // rename and delete (deleting also deletes its items)
+  assert.equal((await t.req('PATCH', `/api/sublists/${joulu.id}`, { cookie: aCookie, body: { name: 'later' } })).status, 409);
+  assert.equal((await t.req('PATCH', `/api/sublists/${joulu.id}`, { cookie: aCookie, body: { name: 'Christmas' } })).json.sublist.name, 'Christmas');
+  await patch(kinkku.item.id, { sublist_id: joulu.id });
+  assert.equal((await t.req('DELETE', `/api/sublists/${joulu.id}`, { cookie: bCookie, body: {} })).status, 200);
+  assert.equal(t.db.prepare('SELECT 1 FROM list_items WHERE id = ?').get(kinkku.item.id), undefined);
+  assert.equal((await t.req('DELETE', `/api/sublists/${joulu.id}`, { cookie: bCookie, body: {} })).status, 404);
+  assert.equal((await t.req('POST', `/api/sublists/${joulu.id}/activate`, { cookie: bCookie, body: {} })).status, 404);
+});

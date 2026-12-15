@@ -17,6 +17,7 @@ Records 0001–0005 come with the template (from the CS Team Calendar). Number y
 | [0005](0005-admin-password.md) | Optional admin password, set only from the server | Accepted |
 | [0006](0006-shopping-list-data-model.md) | Shopping list data model and word-based sorting | Accepted |
 | [0007](0007-caddy-in-its-own-repo.md) | The shared Caddy lives in its own repo (server-caddy) | Accepted |
+| [0008](0008-named-lists-in-a-tab.md) | Named lists inside a tab ("Later", "Joulu") for things not bought this trip | Accepted |
 
 Template:
 

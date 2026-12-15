@@ -112,6 +112,19 @@ const MIGRATIONS = [
     `);
     seedData(db);
   },
+  // v3: named lists inside a tab ("Later", "Joulu"). Items with sublist_id NULL are on the active list.
+  `
+  CREATE TABLE sublists (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    name TEXT NOT NULL COLLATE NOCASE,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (list_id, name)
+  );
+  ALTER TABLE list_items ADD COLUMN sublist_id INTEGER REFERENCES sublists(id) ON DELETE CASCADE;
+  CREATE INDEX list_items_sublist ON list_items(sublist_id);
+  `,
 ];
 
 export function openDb(file) {
