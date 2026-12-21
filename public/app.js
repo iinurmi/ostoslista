@@ -1007,8 +1007,49 @@ async function adminView() {
   wrap.append(h('h2', { text: 'Members' }),
     h('p', { class: 'hint', text: 'Adding someone shows their personal login link. Send it privately. Deactivated members cannot log in.' }),
     memberCard);
+  wrap.append(await securityLog());
   setTimeout(() => afterRender.forEach((f) => f()), 0);
   return wrap;
+}
+
+// Security log (admins only): who logged in, failed logins and admin changes. See decision 0008.
+const EVENT_LABELS = {
+  'login.link.ok': 'Logged in with link',
+  'login.link.fail': 'Wrong or old login link',
+  'login.password.ok': 'Logged in with password',
+  'login.password.fail': 'Wrong admin name or password',
+  'login.rate_limited': 'Too many login attempts (blocked)',
+  logout: 'Logged out',
+  'member.rename': 'Changed own name',
+  'member.create': 'Added member',
+  'member.update': 'Changed member',
+  'member.delete': 'Deleted member',
+  'link.view': 'Viewed login link',
+  'link.new': 'Made a new login link',
+  'settings.update': 'Changed settings',
+};
+async function securityLog() {
+  const { events, days } = await api('GET', '/api/admin/events');
+  const who = (id, name) => (id === null ? null : name || `#${id}`); // #id = member since deleted
+  const row = (e) => {
+    const actor = who(e.actor_id, e.actor_name);
+    const target = who(e.target_id, e.target_name);
+    const people = [actor, target && target !== actor ? `→ ${target}` : null].filter(Boolean).join(' ');
+    return h('div', { class: 'event' + (/fail|rate_limited/.test(e.type) ? ' bad' : '') },
+      h('span', { class: 'when', text: new Date(e.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }),
+      h('span', { class: 'what', text: EVENT_LABELS[e.type] || e.type }),
+      h('span', { class: 'who', text: [people, e.detail, e.ip].filter(Boolean).join(' · ') }));
+  };
+  const SHOW = 20;
+  const list = h('div', { class: 'card events' }, events.length ? events.slice(0, SHOW).map(row) : h('div', { class: 'hint', text: 'Nothing yet.' }));
+  if (events.length > SHOW) {
+    const more = h('button', { class: 'btn small', type: 'button', onclick: () => { more.remove(); list.append(...events.slice(SHOW).map(row)); } }, `Show ${events.length - SHOW} more`);
+    list.append(more);
+  }
+  return h('div', {},
+    h('h2', { text: 'Security log' }),
+    h('p', { class: 'hint', text: `Logins, failed logins and admin changes from the last ${days} days. Addresses are shortened on purpose.` }),
+    list);
 }
 
 boot();

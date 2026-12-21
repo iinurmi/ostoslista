@@ -96,6 +96,7 @@ test('every admin endpoint is forbidden for members and anonymous users', async 
     ['POST', `/api/admin/members/${bob.id}/link`, {}],
     ['DELETE', `/api/admin/members/${bob.id}`, {}],
     ['PATCH', '/api/admin/settings', { name: 'Hacked' }],
+    ['GET', '/api/admin/events'],
     ['GET', '/api/admin/catalog'],
     ['POST', '/api/admin/categories', { name: 'Evil' }],
     ['PATCH', '/api/admin/categories/1', { name: 'Evil' }],
@@ -219,6 +220,30 @@ test('errors do not leak internals', async () => {
   const r = await t.req('GET', '/api/nope', { cookie: aliceCookie });
   assert.equal(r.status, 404);
   assert.ok(!/at .*\.js/.test(r.text));
+});
+
+test('broken URLs and cookies give a clean 400/401, never a server error', async () => {
+  const errors = [];
+  const orig = console.error;
+  console.error = (...a) => errors.push(a); // a 500 would log here
+  try {
+    assert.equal((await t.req('GET', '/l/%E0%A4%A')).status, 400);
+    assert.equal((await t.req('PATCH', '/api/items/%E0%A4%A', { cookie: aliceCookie, body: { done: true } })).status, 400);
+    assert.equal((await t.req('GET', '/api/me', { cookie: 'app_session=%E0%A4%A' })).status, 401);
+    // a broken cookie next to a good one doesn't spoil the good one
+    assert.equal((await t.req('GET', '/api/me', { cookie: `other=%E0%A4%A; ${aliceCookie}` })).status, 200);
+    // "//" can't be parsed as a path; fetch() won't send it, so use a raw socket
+    const net = await import('node:net');
+    const line = await new Promise((resolve, reject) => {
+      const s = net.connect(Number(new URL(t.origin).port), '127.0.0.1', () => s.write('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+      let d = '';
+      s.on('data', (c) => (d += c)).on('end', () => resolve(d.split('\r\n')[0])).on('error', reject);
+    });
+    assert.match(line, / 400 /);
+  } finally {
+    console.error = orig;
+  }
+  assert.deepEqual(errors, [], 'nothing should be logged as an internal error');
 });
 
 test('login link brute force is rate limited', async () => {

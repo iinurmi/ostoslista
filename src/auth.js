@@ -11,11 +11,22 @@ export const SESSION_DAYS = 365; // one year: a home-screen app should not keep 
 export const newToken = () => crypto.randomBytes(32).toString('base64url');
 export const hash = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
+/** decodeURIComponent that returns null for broken %-codes (e.g. "%E0%A4%A") instead of throwing. */
+export function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
 export function parseCookies(header = '') {
   const out = {};
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    const value = safeDecode(part.slice(i + 1).trim());
+    if (value !== null) out[part.slice(0, i).trim()] = value; // a broken cookie is ignored, like a missing one
   }
   return out;
 }

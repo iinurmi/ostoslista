@@ -22,6 +22,10 @@ Ground rules:
 - `npm run docker:test` if Docker is running. If it isn't, say the GitHub Actions **docker** job will check it after pushing, and the user must confirm it is green before updating the server.
 - Scan the changes for things that must not be published: `data/`, `*.db`, `.env`, tokens or login links, real people's names or data in docs or tests. If found, stop and warn.
 - Suggest running `/security-review` if the release touches `src/app.js`, `src/auth.js` or login behaviour.
+- **Quick security check:**
+  - The guardrails test (`test/guardrails.test.js`) is part of `npm test` above. If it failed, show its message: it names the risky pattern and the line.
+  - List the open ⚠️ gaps from the "Open gaps" table in `docs/security/owasp-checklist.md`, one line each. If this release touches code a gap is about, say so. Gaps don't block a release unless the user says so.
+  - Check the "Last checked" date at the top of the checklist. If it is more than 3 months old, or this release changes login, sessions, cookies, `src/auth.js` or `src/linkcrypto.js`, recommend a full audit first ("security audit", the **security-audit** skill).
 
 ## 3. Pick the version number (SemVer, current version is in package.json)
 - **Patch** (0.1.0 → 0.1.1): only fixes or wording.

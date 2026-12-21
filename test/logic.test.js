@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  categorize, cleanName, cleanQty, cleanText, editDistance, groupItems, isValidTimezone, normalizeText, parseItemInput, todayIn,
+  categorize, cleanName, cleanQty, cleanText, editDistance, groupItems, isValidTimezone, normalizeText, parseItemInput, todayIn, truncateIp,
   validateOrder,
 } from '../src/logic.js';
 import { SEED_CATEGORIES, seedKeywords } from '../src/seed.js';
@@ -142,4 +142,13 @@ test('validateOrder accepts each known id once', () => {
   assert.throws(() => validateOrder([1, 1], [1, 2]), (e) => e.status === 400);
   assert.throws(() => validateOrder([4], [1, 2]), (e) => e.status === 400);
   assert.throws(() => validateOrder('1,2', [1, 2]), (e) => e.status === 400);
+});
+
+test('truncateIp keeps only the network part of an address', () => {
+  assert.equal(truncateIp('203.0.113.77'), '203.0.113.0');
+  assert.equal(truncateIp('::ffff:203.0.113.77'), '203.0.113.0');
+  assert.equal(truncateIp('2001:db8:85a3:8d3:1319:8a2e:370:7348'), '2001:db8:85a3::');
+  assert.equal(truncateIp('2001:db8::1'), '2001:db8:0::');
+  assert.equal(truncateIp('::1'), '0:0:0::');
+  for (const bad of ['unknown', '', 'fe80::1%eth0', '1.2.3', 'not:an:ip', '1::2::3', undefined]) assert.equal(truncateIp(bad), null, String(bad));
 });

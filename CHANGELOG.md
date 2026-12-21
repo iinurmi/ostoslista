@@ -12,6 +12,15 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+### Added
+- **Security audits.** A checklist ([docs/security/owasp-checklist.md](docs/security/owasp-checklist.md)) shows how the app meets the OWASP secure coding practices and lists the open gaps. Say "security audit" to Claude to re-check it and get a dated report in `docs/security/audits/`. A new automatic test (`test/guardrails.test.js`) stops common risky code from slipping in, and each release now does a quick security check. See [decision 0009](docs/decisions/0009-owasp-security-audit.md).
+
+### Security
+- **Security log.** Admins can now see logins, failed logins, blocked login attempts and every admin change (including deleting a category, store or tab) under **Admin → Security log**. It never stores login links, passwords or cookies; addresses are shortened to the network, and entries are deleted after 90 days. See [decision 0010](docs/decisions/0010-security-log.md). ⚠️ Deploy: adds a database table, created automatically on start; the update command's backup is the way back.
+- **Newer Node.js.** The app now runs on Node.js 22.24.0 instead of 22.14.0, so it gets almost two years of Node security fixes. ⚠️ Deploy: the normal update command rebuilds the image; no other steps.
+- **Garbled web addresses no longer cause server errors.** A link or cookie with broken `%` codes, or a request for `//`, now gets a clean "bad request" or "not logged in" answer instead of an internal error and an error message in the server log.
+- **Name checks for categories, stores and tabs use fixed database queries** instead of building the query text, as the new automatic test requires.
+
 ## [0.6.1] – 2026-12-15
 
 ### Fixed

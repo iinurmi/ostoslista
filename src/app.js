@@ -7,11 +7,11 @@ import { tx } from './db.js';
 import { decryptToken, encryptToken } from './linkcrypto.js';
 import {
   DUMMY_HASH, SESSION_COOKIE, SESSION_DAYS, hash, newToken, normalizePassword, parseCookies, rateLimiter,
-  sessionCookie, verifyPassword,
+  safeDecode, sessionCookie, verifyPassword,
 } from './auth.js';
 import {
   HttpError, bad, categorize, cleanCategoryName, cleanItemText, cleanName, cleanQty, cleanText, groupItems, isValidTimezone,
-  normalizeText, parseItemInput, todayIn, validateOrder,
+  normalizeText, parseItemInput, todayIn, truncateIp, validateOrder,
 } from './logic.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -37,6 +37,8 @@ const SECURITY_HEADERS = {
 };
 
 const MAX_BODY = 64 * 1024;
+const EVENT_DAYS = 90; // how long the security log is kept (decision 0008)
+const EVENT_MAX_ROWS = 50000; // hard cap, in case of a flood
 
 export function createApp({ db, config }) {
   const baseUrl = (config.baseUrl || `http://localhost:${config.port || 3100}`).replace(/\/$/, '');
@@ -61,6 +63,28 @@ export function createApp({ db, config }) {
       if (xf) return String(xf).split(',')[0].trim();
     }
     return req.socket.remoteAddress || 'unknown';
+  }
+
+  // ---------- security log (decision 0008) ----------
+  // One row per security event. `detail` only ever holds short fixed words chosen here in the code:
+  // never user text, names, tokens, links, cookies or passwords. IPs are shortened (truncateIp).
+  const anonEventLimiter = rateLimiter({ windowMs: 60 * 1000, max: config.anonEventMax ?? 30 });
+  let lastCleanup = 0;
+  function logEvent(type, { req, actor = null, target = null, detail = null } = {}) {
+    try {
+      // Events by people who aren't logged in (failed logins) are capped, so a flood can't fill the disk.
+      if (actor === null && !anonEventLimiter('all')) return;
+      const now = Date.now();
+      q('INSERT INTO events (at, type, actor_id, target_id, ip, detail) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(now, type, actor, target, req ? truncateIp(clientIp(req)) : null, detail);
+      if (now - lastCleanup > 60 * 60 * 1000) {
+        lastCleanup = now;
+        q('DELETE FROM events WHERE at < ?').run(now - EVENT_DAYS * 86400 * 1000);
+        q('DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?').run(EVENT_MAX_ROWS);
+      }
+    } catch (e) {
+      console.error('security log write failed:', e.message); // never block a login because of the log
+    }
   }
 
   // ---------- auth ----------
@@ -116,12 +140,17 @@ export function createApp({ db, config }) {
 
   // Personal login link
   route('GET', '/l/:token', (ctx, res) => {
-    if (!loginLimiter(clientIp(ctx.req))) throw new HttpError(429, 'too many login attempts, try again later');
+    if (!loginLimiter(clientIp(ctx.req))) {
+      logEvent('login.rate_limited', { req: ctx.req, detail: 'link' });
+      throw new HttpError(429, 'too many login attempts, try again later');
+    }
     const m = q('SELECT id FROM members WHERE link_hash = ? AND active = 1').get(hash(ctx.params.token));
     if (!m) {
+      logEvent('login.link.fail', { req: ctx.req });
       res.writeHead(302, { Location: `${home}?login=invalid`, 'Cache-Control': 'no-store' });
       return res.end();
     }
+    logEvent('login.link.ok', { req: ctx.req, actor: m.id });
     res.writeHead(302, { Location: home, 'Set-Cookie': startSession(m.id), 'Cache-Control': 'no-store' });
     res.end();
   });
@@ -131,17 +160,24 @@ export function createApp({ db, config }) {
     const ip = clientIp(ctx.req);
     // Per-address limit, plus a total limit so many addresses together can't guess either.
     if (!passwordIpLimiter(ip) || !passwordGlobalLimiter('all')) {
+      logEvent('login.rate_limited', { req: ctx.req, detail: 'password' });
       throw new HttpError(429, 'too many login attempts, try again later');
     }
     const { name } = ctx.body;
     const password = normalizePassword(ctx.body.password);
     if (typeof name !== 'string' || typeof password !== 'string' || name.length > 64 || password.length > 200) {
+      logEvent('login.password.fail', { req: ctx.req });
       throw new HttpError(401, 'wrong name or password');
     }
     const m = q("SELECT id, password_hash FROM members WHERE name = ? AND active = 1 AND role = 'admin'").get(name.trim());
     // Always run the slow check, so the response time doesn't reveal whether the name exists.
     const ok = verifyPassword(password, m?.password_hash || DUMMY_HASH) && Boolean(m?.password_hash);
-    if (!ok) throw new HttpError(401, 'wrong name or password');
+    if (!ok) {
+      // target = the admin whose password was guessed, if the name exists (the typed name itself is never stored)
+      logEvent('login.password.fail', { req: ctx.req, target: m?.id ?? null });
+      throw new HttpError(401, 'wrong name or password');
+    }
+    logEvent('login.password.ok', { req: ctx.req, actor: m.id });
     res.setHeader('Set-Cookie', startSession(m.id));
     return { ok: true };
   });
@@ -149,6 +185,7 @@ export function createApp({ db, config }) {
   route('POST', '/api/logout', (ctx, res) => {
     const sid = parseCookies(ctx.req.headers.cookie)[SESSION_COOKIE];
     if (sid) q('DELETE FROM sessions WHERE id_hash = ?').run(hash(sid));
+    if (ctx.member) logEvent('logout', { req: ctx.req, actor: ctx.member.id });
     res.setHeader('Set-Cookie', sessionCookie('', { secure: secureCookies, maxAgeSec: 0, path: cookiePath }));
     return { ok: true };
   });
@@ -169,17 +206,20 @@ export function createApp({ db, config }) {
     const m = requireMember(ctx);
     if (ctx.body.name === undefined) throw bad('name is required');
     renameMember(m.id, ctx.body.name);
+    logEvent('member.rename', { req: ctx.req, actor: m.id, target: m.id });
     return { member: q('SELECT id, name, role FROM members WHERE id = ?').get(m.id) };
   });
 
   // A member's own login link (to open the app on another device).
   route('GET', '/api/me/link', (ctx) => {
     const m = requireMember(ctx);
+    logEvent('link.view', { req: ctx.req, actor: m.id, target: m.id });
     return { link: currentLink(m.id) };
   });
   // Make a new link for yourself. The old link stops working; logged-in devices stay logged in.
   route('POST', '/api/me/link', (ctx) => {
     const m = requireMember(ctx);
+    logEvent('link.new', { req: ctx.req, actor: m.id, target: m.id });
     return { link: createLink(m.id) };
   });
 
@@ -535,12 +575,13 @@ export function createApp({ db, config }) {
     };
   });
   route('POST', '/api/admin/members', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const name = cleanName(ctx.body.name);
     const role = ctx.body.role === 'admin' ? 'admin' : 'member';
     if (q('SELECT 1 FROM members WHERE name = ?').get(name)) throw new HttpError(409, 'name already taken');
     const { lastInsertRowid } = q('INSERT INTO members (name, role) VALUES (?, ?)').run(name, role);
     const id = Number(lastInsertRowid);
+    logEvent('member.create', { req: ctx.req, actor: admin.id, target: id, detail: `role=${role}` });
     return { member: { id, name, role, active: 1 }, link: createLink(id) };
   });
   function guardLastAdmin(id, change) {
@@ -554,7 +595,7 @@ export function createApp({ db, config }) {
     return m;
   }
   route('PATCH', '/api/admin/members/:id', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const id = Number(ctx.params.id);
     const b = ctx.body;
     guardLastAdmin(id, b);
@@ -574,27 +615,38 @@ export function createApp({ db, config }) {
         if (!b.active) q('DELETE FROM sessions WHERE member_id = ?').run(id);
       }
     });
+    // Which fields changed, as fixed words (values are already validated: role, true/false).
+    const changes = [
+      b.name !== undefined && 'name',
+      b.role !== undefined && `role=${b.role}`,
+      b.active !== undefined && `active=${b.active}`,
+      b.password_off === true && 'password_off',
+    ].filter(Boolean);
+    if (changes.length) logEvent('member.update', { req: ctx.req, actor: admin.id, target: id, detail: changes.join(' ') });
     return { member: q('SELECT id, name, role, active FROM members WHERE id = ?').get(id) };
   });
   route('GET', '/api/admin/members/:id/link', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const id = Number(ctx.params.id);
     if (!q('SELECT 1 FROM members WHERE id = ?').get(id)) throw new HttpError(404, 'member not found');
+    logEvent('link.view', { req: ctx.req, actor: admin.id, target: id });
     return { link: currentLink(id) };
   });
   route('POST', '/api/admin/members/:id/link', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const id = Number(ctx.params.id);
     if (!q('SELECT 1 FROM members WHERE id = ?').get(id)) throw new HttpError(404, 'member not found');
+    logEvent('link.new', { req: ctx.req, actor: admin.id, target: id, detail: 'logged_out_everywhere' });
     // New link invalidates the old link AND logs the member out everywhere.
     q('DELETE FROM sessions WHERE member_id = ?').run(id);
     return { link: createLink(id) };
   });
   route('DELETE', '/api/admin/members/:id', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const id = Number(ctx.params.id);
     guardLastAdmin(id, { delete: true });
     q('DELETE FROM members WHERE id = ?').run(id);
+    logEvent('member.delete', { req: ctx.req, actor: admin.id, target: id });
     return { ok: true };
   });
 
@@ -609,8 +661,14 @@ export function createApp({ db, config }) {
     if (!st) throw new HttpError(404, 'store not found');
     return st;
   };
+  // Fixed queries per table, so no SQL is ever built from a string (guardrail test).
+  const UNIQUE_SQL = {
+    categories: 'SELECT 1 FROM categories WHERE name = ? AND id != ?',
+    stores: 'SELECT 1 FROM stores WHERE name = ? AND id != ?',
+    lists: 'SELECT 1 FROM lists WHERE name = ? AND id != ?',
+  };
   const unique = (table, name, id = 0) => {
-    if (q(`SELECT 1 FROM ${table} WHERE name = ? AND id != ?`).get(name, id)) throw new HttpError(409, 'name already taken');
+    if (q(UNIQUE_SQL[table]).get(name, id)) throw new HttpError(409, 'name already taken');
   };
 
   // Categories with each store's order, the word count, and the words nobody has sorted yet.
@@ -662,8 +720,10 @@ export function createApp({ db, config }) {
   });
   // Deleting a category also deletes its words; items in it move to Muut.
   route('DELETE', '/api/admin/categories/:id', (ctx) => {
-    requireAdmin(ctx);
-    q('DELETE FROM categories WHERE id = ?').run(getCategory(ctx.params.id).id);
+    const admin = requireAdmin(ctx);
+    const c = getCategory(ctx.params.id);
+    q('DELETE FROM categories WHERE id = ?').run(c.id);
+    logEvent('category.delete', { req: ctx.req, actor: admin.id, detail: `id=${c.id}` });
     return { ok: true };
   });
 
@@ -703,7 +763,7 @@ export function createApp({ db, config }) {
     return { store: { ...getStore(st.id), order: storeOrder(st.id) } };
   });
   route('DELETE', '/api/admin/stores/:id', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const st = getStore(ctx.params.id);
     if (q('SELECT COUNT(*) n FROM stores').get().n <= 1) throw new HttpError(409, 'cannot delete the last store');
     tx(db, () => {
@@ -711,6 +771,7 @@ export function createApp({ db, config }) {
       const first = q('SELECT id FROM stores ORDER BY position, id').get().id;
       q('UPDATE lists SET store_id = ? WHERE sorted = 1 AND store_id IS NULL').run(first);
     });
+    logEvent('store.delete', { req: ctx.req, actor: admin.id, detail: `id=${st.id}` });
     return { ok: true };
   });
 
@@ -780,21 +841,37 @@ export function createApp({ db, config }) {
   });
   // Deleting a tab deletes its items and its history.
   route('DELETE', '/api/admin/lists/:id', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const list = getList(ctx.params.id);
     if (q('SELECT COUNT(*) n FROM lists').get().n <= 1) throw new HttpError(409, 'cannot delete the last tab');
     q('DELETE FROM lists WHERE id = ?').run(list.id);
+    logEvent('tab.delete', { req: ctx.req, actor: admin.id, detail: `id=${list.id}` });
     return { ok: true };
   });
 
   route('PATCH', '/api/admin/settings', (ctx) => {
-    requireAdmin(ctx);
+    const admin = requireAdmin(ctx);
     const b = ctx.body;
     if (b.timezone !== undefined && !isValidTimezone(b.timezone)) throw bad('unknown timezone');
     const name = b.name !== undefined ? cleanName(b.name) : undefined;
     if (name !== undefined) q('UPDATE settings SET name = ? WHERE id = 1').run(name);
     if (b.timezone !== undefined) q('UPDATE settings SET timezone = ? WHERE id = 1').run(b.timezone);
+    const changes = [name !== undefined && 'name', b.timezone !== undefined && 'timezone'].filter(Boolean);
+    if (changes.length) logEvent('settings.update', { req: ctx.req, actor: admin.id, detail: changes.join(' ') });
     return { settings: settings() };
+  });
+
+  // The security log, newest first (admins only). Names are looked up now, so a deleted member shows as "#id".
+  route('GET', '/api/admin/events', (ctx) => {
+    requireAdmin(ctx);
+    return {
+      days: EVENT_DAYS,
+      events: q(
+        `SELECT e.id, e.at, e.type, e.actor_id, a.name AS actor_name, e.target_id, t.name AS target_name, e.ip, e.detail
+         FROM events e LEFT JOIN members a ON a.id = e.actor_id LEFT JOIN members t ON t.id = e.target_id
+         ORDER BY e.id DESC LIMIT 200`,
+      ).all(),
+    };
   });
 
   // ---------- request handler ----------
@@ -816,7 +893,12 @@ export function createApp({ db, config }) {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     if (secureCookies) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
-      const url = new URL(req.url, 'http://x');
+      let url;
+      try {
+        url = new URL(req.url, 'http://x');
+      } catch {
+        throw bad('invalid URL'); // e.g. a request for "//"
+      }
       // HEAD is answered like GET (Node leaves out the body). Uptime monitors use HEAD.
       const method = req.method === 'HEAD' ? 'GET' : req.method;
 
@@ -850,7 +932,8 @@ export function createApp({ db, config }) {
 
       const ctx = { req, url, params: {}, body: {} };
       const m = pathname.match(r.re);
-      r.keys.forEach((k, i) => (ctx.params[k] = decodeURIComponent(m[i + 1])));
+      r.keys.forEach((k, i) => (ctx.params[k] = safeDecode(m[i + 1])));
+      if (Object.values(ctx.params).includes(null)) throw bad('invalid URL'); // broken %-code, e.g. /l/%E0%A4%A
 
       if (method !== 'GET') {
         // CSRF defence: state changes must be same-origin JSON requests.

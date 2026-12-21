@@ -27,7 +27,7 @@ A small, private, mobile-first web app for a few people, built from the **small-
 5. If the change is hard to reverse or changes a past choice (auth, database, hosting, data model), **add a decision record** in `docs/decisions/`.
 6. Commit only when the user asks.
 
-When the user wants to publish a version or update the server, use the **release** skill (`.claude/skills/release/`).
+When the user wants to publish a version or update the server, use the **release** skill (`.claude/skills/release/`). For a security check, use the **security-audit** skill (`.claude/skills/security-audit/`, checklist in `docs/security/owasp-checklist.md`). If `test/guardrails.test.js` fails, fix the code; add an allowlist entry only for a real, explained exception.
 
 **After every push to GitHub:** remind the user that the live server is not updated yet, and give the update command from `docs/HOSTING.md` ("Updating"). Skip the reminder only for pushes that change nothing the server runs (docs, tests), and say so.
 

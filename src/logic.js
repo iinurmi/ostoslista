@@ -32,6 +32,25 @@ export function isValidTimezone(tz) {
   }
 }
 
+/**
+ * Shortens an IP address for the security log (personal data, so we keep only the network):
+ * IPv4 keeps the first 3 parts (1.2.3.4 -> 1.2.3.0), IPv6 the first 3 groups (2001:db8:1:2::5 -> 2001:db8:1::).
+ * Returns null for anything that isn't a plain IP address.
+ */
+export function truncateIp(ip) {
+  if (typeof ip !== 'string') return null;
+  const s = ip.trim();
+  const v4 = s.match(/^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/i);
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0`;
+  if (!s.includes(':') || !/^[0-9a-f:]+$/i.test(s) || s.split('::').length > 2) return null;
+  const [head, tail] = s.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const groups = s.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  if (groups.length !== 8 || groups.some((g) => !g || g.length > 4)) return null;
+  return groups.slice(0, 3).map((g) => parseInt(g, 16).toString(16)).join(':') + '::';
+}
+
 // ---------- shopping list ----------
 export const cleanItemText = (text) => cleanText(text, { field: 'text', max: 120 });
 export const cleanCategoryName = (name) => cleanText(name, { field: 'name', max: 40 });

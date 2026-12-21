@@ -20,10 +20,11 @@
 - All SQL uses prepared statements. All user text goes into the page with `textContent` (no HTML injection). Input sizes are limited (64 KB body max).
 - Static files are served from a fixed whitelist (no path traversal).
 - The last admin can't be removed.
+- A **security log** (Admin → Security log) records logins, failed logins, blocked attempts and admin changes. No secrets are stored, addresses are shortened, and entries are deleted after 90 days ([decision 0010](docs/decisions/0010-security-log.md)).
 - The Docker container runs as a non-root user with a read-only filesystem and no Linux capabilities. It doesn't open ports on the server; only the shared Caddy can reach it.
 - Zero npm dependencies, so there is no supply chain to compromise.
 
-These are covered by automated tests in `test/` (`npm test`), which also run on GitHub Actions on every push.
+These are covered by automated tests in `test/` (`npm test`), which also run on GitHub Actions on every push. [docs/security/owasp-checklist.md](docs/security/owasp-checklist.md) maps them to the OWASP secure coding practices and lists the open gaps; say "security audit" to Claude to re-check it.
 
 ## Sharing a domain with other apps
 

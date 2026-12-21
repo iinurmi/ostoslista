@@ -21,6 +21,7 @@ export async function startTestServer(opts = {}) {
     loginRateMax: opts.loginRateMax ?? 1000,
     passwordRateMax: opts.passwordRateMax ?? 1000,
     passwordGlobalMax: opts.passwordGlobalMax ?? 1000,
+    anonEventMax: opts.anonEventMax ?? 1000,
     ...opts.config,
   } }));
 
