@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
@@ -15,6 +15,7 @@
     "set-password": "node --disable-warning=ExperimentalWarning src/cli.js set-password",
     "seed-demo": "node --disable-warning=ExperimentalWarning src/cli.js seed-demo",
     "backup": "node --disable-warning=ExperimentalWarning src/cli.js backup",
+    "security-log": "node --disable-warning=ExperimentalWarning src/cli.js security-log",
     "docker:test": "bash scripts/docker-smoke-test.sh",
     "docker:local": "docker compose -f docker-compose.local.yml up --build"
   },

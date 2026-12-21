@@ -34,8 +34,14 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | G12 | Behind Caddy, the client address comes from `X-Forwarded-For`. Other containers on the shared `web` network can reach the app directly and fake it, to dodge rate limits. | Low |
 | G13 | GitHub Actions are pinned by version tag (`@v5`), not by commit SHA. | Low |
 | G14 | No written rule for how long personal data (names, deleted members' items, backups) is kept. | Low |
-| G15 | Node 22 support ends **30 April 2027**. Move to Node 24 LTS before then (Dockerfile, GitHub Actions, `package.json` engines). | Low now, Medium from February 2027 |
-| G16 | No upper limit on how many items, categories, stores, tabs or words can be added, and shopping-trip history grows forever. A logged-in member (or a stolen session) could fill the database. Only named lists are capped (20 per tab). | Low |
+
+### Accepted risks
+
+Gaps the maintainer looked at and chose not to fix. Audits don't list them as open; re-check one only if the reason stops being true.
+
+| # | Gap | Accepted | Why |
+|---|---|---|---|
+| G16 | No upper limit on how many items, categories, stores, tabs or words can be added, and shopping-trip history grows forever. Only named lists are capped (20 per tab). | 2026-12-21 | Only a few trusted, logged-in family members can add anything, the database stays tiny in normal use, and a flood would show up in the security log and backups. Revisit if the app gets more users. |
 
 ### Closed gaps
 
@@ -43,7 +49,8 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 |---|---|---|---|
 | G2 | Docker image pinned the old Node 22.14.0 (Feb 2025) | 2026-12-14 | `node:22.24.0-alpine`, the newest Node 22 (9 Dec 2026). Moving to Node 24 is tracked as G15 |
 | G3 | A broken `%` code in the URL or cookie, or a request for `//`, gave a 500 error | 2026-12-14 | `safeDecode()` in `src/auth.js`; security › *broken URLs and cookies give a clean 400/401, never a server error* |
-| G1 | Nothing recorded logins, failed logins, rate-limit hits or admin actions | 2026-12-15 | `events` table, kept 90 days, shown in **Admin → Security log** ([0010](../decisions/0010-security-log.md)); events › *logins, failed logins and logouts are recorded*, *admin changes are recorded with who did it and to whom* |
+| G15 | Node 22 support ends 30 April 2027 | 2026-12-21 | Moved to Node 24 LTS: `node:24.24.0-alpine`, GitHub Actions `node-version: 24`, `engines` `>=24`. Node 24 is supported until April 2028 |
+| G1 | Nothing recorded logins, failed logins, rate-limit hits or admin actions | 2026-12-15 | `events` table, kept 90 days, read on the server with `cli.js security-log` ([0010](../decisions/0010-security-log.md), [0011](../decisions/0011-security-log-server-only.md)); events › *logins, failed logins and logouts are recorded*, *admin changes are recorded with who did it and to whom* |
 
 ---
 
@@ -94,7 +101,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | Brute force slowed down | ✅ | password › *password guessing is rate limited per address and in total*; security › *login link brute force is rate limited* (limits reset on restart, by design) |
 | Deactivated accounts can't log in | ✅ | security › *deactivated member is logged out and link stops working*; password › *deactivated admin cannot log in with a password* |
 | Reset a lost login | ✅ | No reset by e-mail: an admin makes a new link. security › *rotating a link invalidates old link and old sessions* |
-| Report last login / unusual use | ✅ / ⚠️ G8 | Admins see logins and failures in **Admin → Security log** (events › *only admins can read the log*). No per-member "last seen" in the member list: G8 |
+| Report last login / unusual use | ✅ / ⚠️ G8 | The developer sees logins and failures with `cli.js security-log` on the server (events › *the security-log command shows the log on the server, without secrets*). No per-member "last seen" in the member list: G8 |
 | Re-authenticate before critical actions | ⚠️ G7 | Admin actions need only the session (they are now logged: [0010](../decisions/0010-security-log.md)) |
 | Multi-factor for sensitive accounts | ⚠️ G7 | Not available; consider for admins |
 | No default or built-in accounts | 📐 | The first admin is created on the server with `create-admin` |
@@ -133,7 +140,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | Members' shared data | 📐 | All tabs, items, history and the word list are shared by every member on purpose ([0006](../decisions/0006-shopping-list-data-model.md)). Any member can teach a word, which changes sorting for everyone. If data ever belongs to one member, check the owner on every request and test it |
 | Server settings can't be changed from the web | 📐 | Passwords and keys only via CLI / env ([0005](../decisions/0005-admin-password.md)) |
 | The last admin can't be removed | ✅ | security › *the last admin cannot be removed or demoted* |
-| Business limits | 📐 / ⚠️ G16 | Named lists capped at 20 per tab; history view shows the last 200 trips. No cap on items, categories, stores, tabs or words: G16 |
+| Business limits | 📐 (accepted risk G16) | Named lists capped at 20 per tab; history view shows the last 200 trips. No cap on items, categories, stores, tabs or words: accepted risk G16 |
 | Spot unused accounts | ⚠️ G8 | No "last seen" |
 | Access rules written down | 📐 | [SECURITY.md](../../SECURITY.md) "Model" table |
 
@@ -160,7 +167,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | Logs never contain tokens, passwords or cookies | ✅ | guardrails › *nothing logs tokens, passwords, cookies or request URLs*; events › *the log never contains tokens, links, cookies, passwords or names* |
 | Log security events (logins, failures, rate limits, admin changes) | ✅ | events › *logins, failed logins and logouts are recorded*, *admin changes are recorded with who did it and to whom*, *rate-limit hits are recorded, and failed-login floods are capped*; [0010](../decisions/0010-security-log.md). Plain 401/403 answers are not logged (they happen on every expired session) |
 | Protect logs from injection | 📐 | The log stores only ids, fixed words from the code and shortened addresses, never user text ([0010](../decisions/0010-security-log.md)) |
-| Logs only on the server, readable only by admins | ✅ | events › *only admins can read the log*; security › *every admin endpoint is forbidden for members and anonymous users* |
+| Logs only on the server, not readable through the website | ✅ | events › *the log cannot be read over the web, not even by admins*, *the security-log command shows the log on the server, without secrets*; [0011](../decisions/0011-security-log-server-only.md) |
 | Log kept long enough, but not forever | ✅ | events › *events older than 90 days are deleted automatically* |
 
 ## 8. Data protection
@@ -174,7 +181,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | No secrets in GET parameters | 📐 / ⚠️ G10 | Only the login link, by design; see 3 |
 | Password manager friendly fields | 📐 | `autocomplete="username"` / `"current-password"` in `public/app.js` |
 | Backups don't hold readable links | 📐 | Key kept apart from the database ([SECURITY.md](../../SECURITY.md)); backups kept 30 days ([HOSTING.md](../HOSTING.md)) |
-| Delete data no longer needed | ✅ / ⚠️ G14, G16 | Expired sessions are deleted; security log after 90 days (events › *events older than 90 days are deleted automatically*), with addresses shortened (events › *addresses are stored shortened*; logic › *truncateIp keeps only the network part of an address*). No written rule for the rest: G14 |
+| Delete data no longer needed | ✅ / ⚠️ G14 | Expired sessions are deleted; security log after 90 days (events › *events older than 90 days are deleted automatically*), with addresses shortened (events › *addresses are stored shortened*; logic › *truncateIp keeps only the network part of an address*). No written rule for the rest: G14 |
 | No real personal data in the repo | 📐 | `.gitignore` excludes `data/` and `.env`; release skill scans for it |
 
 ## 9. Communication security
@@ -191,7 +198,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 
 | Item | Status | Evidence |
 |---|---|---|
-| Components up to date | 📐 / ⚠️ G15 | `FROM node:22.24.0-alpine`, newest Node 22 on 2026-12-14; GitHub Actions tests on the newest Node 22. Node 22 ends 30 April 2027: G15 |
+| Components up to date | 📐 | `FROM node:24.24.0-alpine`, newest Node 24 on 2026-12-21 (per the template's check); GitHub Actions tests on the newest Node 24. Node 24 is supported until April 2028 |
 | Exact versions pinned | ✅ | guardrails › *Docker image runs as non-root on a pinned Node version* |
 | No unneeded components | ✅ | guardrails › *zero npm dependencies*; `.dockerignore` leaves tests, docs and `.env` out of the image |
 | Runs with least privilege | ✅ | guardrails › *Docker image runs as non-root…*; smoke › "runs as non-root", "app files are read-only"; `cap_drop: ALL`, `no-new-privileges` in `docker-compose.yml` |
@@ -227,7 +234,7 @@ Test files: `security` = `test/security.test.js`, `guardrails` = `test/guardrail
 | Item | Status | Evidence |
 |---|---|---|
 | Size limits on input | ✅ | security › *oversized and malformed bodies are rejected* (64 KB); field lengths: list › *input is validated* |
-| Protection against resource exhaustion | 📐 | Request and header timeouts (`src/server.js`), rate-limiter memory capped (`src/auth.js`), security log capped at 50,000 rows. Item counts not capped: G16 |
+| Protection against resource exhaustion | 📐 | Request and header timeouts (`src/server.js`), rate-limiter memory capped (`src/auth.js`), security log capped at 50,000 rows. Item counts not capped (accepted risk G16) |
 | Buffer overflows, freeing memory | N/A | JavaScript manages memory |
 
 ## 14. General coding practices

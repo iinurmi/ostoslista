@@ -20,7 +20,7 @@
 - All SQL uses prepared statements. All user text goes into the page with `textContent` (no HTML injection). Input sizes are limited (64 KB body max).
 - Static files are served from a fixed whitelist (no path traversal).
 - The last admin can't be removed.
-- A **security log** (Admin → Security log) records logins, failed logins, blocked attempts and admin changes. No secrets are stored, addresses are shortened, and entries are deleted after 90 days ([decision 0010](docs/decisions/0010-security-log.md)).
+- A **security log** records logins, failed logins, blocked attempts and admin changes. No secrets are stored, addresses are shortened, and entries are deleted after 90 days ([decision 0010](docs/decisions/0010-security-log.md)). It can only be read on the server with `cli.js security-log`, not in the app ([decision 0011](docs/decisions/0011-security-log-server-only.md); see `docs/HOSTING.md`).
 - The Docker container runs as a non-root user with a read-only filesystem and no Linux capabilities. It doesn't open ports on the server; only the shared Caddy can reach it.
 - Zero npm dependencies, so there is no supply chain to compromise.
 

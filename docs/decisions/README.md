@@ -19,7 +19,8 @@ Records 0001–0005 come with the template (from the CS Team Calendar). Number y
 | [0007](0007-caddy-in-its-own-repo.md) | The shared Caddy lives in its own repo (server-caddy) | Accepted |
 | [0008](0008-named-lists-in-a-tab.md) | Named lists inside a tab ("Later", "Joulu") for things not bought this trip | Accepted |
 | [0009](0009-owasp-security-audit.md) | Regular security audits against an OWASP checklist (from the template's 0007) | Accepted |
-| [0010](0010-security-log.md) | Security log in the database, kept 90 days, with shortened addresses (from the template's 0008) | Accepted |
+| [0010](0010-security-log.md) | Security log in the database, kept 90 days, with shortened addresses (from the template's 0008) | Accepted (amended by 0011) |
+| [0011](0011-security-log-server-only.md) | The security log is read only on the server (from the template's 0009) | Accepted |
 
 Template:
 

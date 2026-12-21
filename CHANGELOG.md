@@ -12,6 +12,12 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+### Changed
+- **The security log is no longer shown in the app.** The Admin → Security log section from 0.7.0 is gone, and so is the web address behind it. The app still records the same events; only the developer can read them, on the server: `docker compose exec -T server node --disable-warning=ExperimentalWarning src/cli.js security-log` (see `docs/HOSTING.md`). Nobody can see who logged in from where through the website any more, not even admins. See [decision 0011](docs/decisions/0011-security-log-server-only.md).
+
+### Security
+- **Moved to Node.js 24.** The app now runs on Node.js 24 (24.24.0), the current long-term version, supported until April 2028. Node 22 would have stopped getting security fixes in April 2027. ⚠️ Deploy: the normal update command rebuilds the image; no other steps.
+
 ## [0.7.0] – 2026-12-21
 
 ### Added

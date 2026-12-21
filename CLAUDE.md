@@ -15,7 +15,7 @@ A small, private, mobile-first web app for a few people, built from the **small-
 - `npm run dev`: local server with auto-reload, at http://localhost:3100
 - `npm test`: security and logic tests (must pass before every commit)
 - `npm run docker:test`: builds and checks the production image (needs Docker Desktop)
-- `npm run create-admin -- "Name"` / `npm run set-password -- "Name" --generate` / `npm run seed-demo` / `npm run backup`
+- `npm run create-admin -- "Name"` / `npm run set-password -- "Name" --generate` / `npm run seed-demo` / `npm run backup` / `npm run security-log -- --days 30` (the security log is only readable on the server, never in the web app: decision 0011)
 
 ## Workflow for every change
 1. Make the change. Keep the UI usable at phone width (375px).

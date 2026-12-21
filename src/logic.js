@@ -51,6 +51,45 @@ export function truncateIp(ip) {
   return groups.slice(0, 3).map((g) => parseInt(g, 16).toString(16)).join(':') + '::';
 }
 
+// ---------- security log (read on the server with `cli.js security-log`, decision 0011) ----------
+export const EVENT_LABELS = {
+  'login.link.ok': 'Logged in with link',
+  'login.link.fail': 'Wrong or old login link',
+  'login.password.ok': 'Logged in with password',
+  'login.password.fail': 'Wrong admin name or password',
+  'login.rate_limited': 'Too many login attempts (blocked)',
+  logout: 'Logged out',
+  'member.rename': 'Changed own name',
+  'member.create': 'Added member',
+  'member.update': 'Changed member',
+  'member.delete': 'Deleted member',
+  'link.view': 'Viewed login link',
+  'link.new': 'Made a new login link',
+  'settings.update': 'Changed settings',
+  'category.delete': 'Deleted a category',
+  'store.delete': 'Deleted a store',
+  'tab.delete': 'Deleted a tab',
+};
+
+/**
+ * One readable line per event, e.g.
+ * "! 2026-12-21 09:24  Wrong or old login link            -                         127.0.0.0"
+ * "!" marks failures and blocked attempts. A member deleted since shows as "#id".
+ */
+export function formatEvent(e, timezone) {
+  const when = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(e.at));
+  const who = (id, name) => (id === null || id === undefined ? null : name || `#${id}`);
+  const actor = who(e.actor_id, e.actor_name);
+  const target = who(e.target_id, e.target_name);
+  const people = [actor ?? '-', target && target !== actor ? `→ ${target}` : null].filter(Boolean).join(' ');
+  const mark = /fail|rate_limited/.test(e.type) ? '!' : ' ';
+  return `${mark} ` + [when, (EVENT_LABELS[e.type] || e.type).padEnd(34), people.padEnd(24), (e.ip || '').padEnd(16), e.detail || '']
+    .join('  ').trimEnd();
+}
+
+
 // ---------- shopping list ----------
 export const cleanItemText = (text) => cleanText(text, { field: 'text', max: 120 });
 export const cleanCategoryName = (name) => cleanText(name, { field: 'name', max: 40 });

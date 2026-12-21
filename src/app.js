@@ -37,7 +37,7 @@ const SECURITY_HEADERS = {
 };
 
 const MAX_BODY = 64 * 1024;
-const EVENT_DAYS = 90; // how long the security log is kept (decision 0008)
+const EVENT_DAYS = 90; // how long the security log is kept (decision 0010). Read it on the server: cli.js security-log (decision 0011)
 const EVENT_MAX_ROWS = 50000; // hard cap, in case of a flood
 
 export function createApp({ db, config }) {
@@ -65,7 +65,7 @@ export function createApp({ db, config }) {
     return req.socket.remoteAddress || 'unknown';
   }
 
-  // ---------- security log (decision 0008) ----------
+  // ---------- security log (decision 0010) ----------
   // One row per security event. `detail` only ever holds short fixed words chosen here in the code:
   // never user text, names, tokens, links, cookies or passwords. IPs are shortened (truncateIp).
   const anonEventLimiter = rateLimiter({ windowMs: 60 * 1000, max: config.anonEventMax ?? 30 });
@@ -859,19 +859,6 @@ export function createApp({ db, config }) {
     const changes = [name !== undefined && 'name', b.timezone !== undefined && 'timezone'].filter(Boolean);
     if (changes.length) logEvent('settings.update', { req: ctx.req, actor: admin.id, detail: changes.join(' ') });
     return { settings: settings() };
-  });
-
-  // The security log, newest first (admins only). Names are looked up now, so a deleted member shows as "#id".
-  route('GET', '/api/admin/events', (ctx) => {
-    requireAdmin(ctx);
-    return {
-      days: EVENT_DAYS,
-      events: q(
-        `SELECT e.id, e.at, e.type, e.actor_id, a.name AS actor_name, e.target_id, t.name AS target_name, e.ip, e.detail
-         FROM events e LEFT JOIN members a ON a.id = e.actor_id LEFT JOIN members t ON t.id = e.target_id
-         ORDER BY e.id DESC LIMIT 200`,
-      ).all(),
-    };
   });
 
   // ---------- request handler ----------

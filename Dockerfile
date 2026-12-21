@@ -1,5 +1,5 @@
 # Small, non-root production image. No npm install needed: the app has zero dependencies.
-FROM node:22.24.0-alpine
+FROM node:24.24.0-alpine
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
 WORKDIR /app
 COPY package.json ./

@@ -1,10 +1,14 @@
 // Security log (decision 0010): the right events are recorded, nothing secret is stored,
-// addresses are shortened, old events are cleaned up, and only admins can read the log.
+// addresses are shortened, old events are cleaned up, and the log is readable only on the server (decision 0011).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestServer } from './helpers.js';
 import { openDb } from '../src/db.js';
 import { hashPassword } from '../src/auth.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const PASSWORD = 'Correct-Horse-Battery-Staple-42';
 let t, boss, alice, bossCookie, aliceCookie;
@@ -113,17 +117,46 @@ test('addresses are stored shortened', () => {
   assert.deepEqual([...ips], ['127.0.0.0']);
 });
 
-test('only admins can read the log', async () => {
-  assert.equal((await t.req('GET', '/api/admin/events')).status, 401);
-  assert.equal((await t.req('GET', '/api/admin/events', { cookie: aliceCookie })).status, 403);
-  const r = await t.req('GET', '/api/admin/events', { cookie: bossCookie });
-  assert.equal(r.status, 200);
-  assert.equal(r.json.days, 90);
-  assert.ok(r.json.events.length > 5);
-  assert.ok(r.json.events[0].id > r.json.events.at(-1).id, 'newest first');
-  const del = r.json.events.find((e) => e.type === 'member.delete');
-  assert.equal(del.target_name, null, 'deleted member has no name any more (the page shows #id)');
-  assert.equal(r.json.events.find((e) => e.type === 'logout').actor_name, 'Alicia');
+test('the log cannot be read over the web, not even by admins', async () => {
+  for (const cookie of [undefined, aliceCookie, bossCookie]) {
+    assert.equal((await t.req('GET', '/api/admin/events', { cookie })).status, 404);
+  }
+  const page = (await t.req('GET', '/app.js')).text;
+  // Look for the endpoint and the heading, not the bare word "events" (that also matches e.g. preventScroll).
+  assert.ok(!/admin\/events|Security log/i.test(page), 'the page has no security log view');
+});
+
+test('the security-log command shows the log on the server, without secrets', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-log-'));
+  try {
+    const db = openDb(path.join(dir, 'app.db'));
+    const s = await startTestServer({ db });
+    const dora = s.addMember('Dora');
+    await s.login(dora);
+    await s.req('GET', '/l/not-a-real-token');
+    await s.close();
+    db.prepare('INSERT INTO events (at, type) VALUES (?, ?)').run(Date.now() - 10 * 86400 * 1000, 'logout'); // 10 days old
+    db.close();
+
+    const cli = (...args) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/cli.js', 'security-log', ...args],
+      { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8' });
+    const out = cli();
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /last 7 days .*: 2 events/);
+    assert.match(out.stdout, /Logged in with link\s+Dora/);
+    assert.match(out.stdout, /^! .*Wrong or old login link/m);
+    assert.ok(!out.stdout.includes(dora.token), 'no login token in the output');
+    assert.ok(!out.stdout.includes('not-a-real-token'));
+
+    assert.match(cli('--days', '30').stdout, /: 3 events/);
+    const fails = cli('--failures').stdout;
+    assert.match(fails, /: 1 events/);
+    assert.ok(!fails.includes('Logged in with link'));
+    assert.equal(cli('--days', '0').status, 1);
+    assert.equal(cli('--days', 'lots').status, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('rate-limit hits are recorded, and failed-login floods are capped', async () => {

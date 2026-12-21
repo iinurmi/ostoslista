@@ -3,13 +3,14 @@
 //   npm run set-password -- "Name" [--generate | --off]   set or remove an admin's password
 //   npm run seed-demo                fill an empty list with example items and fake members
 //   npm run backup                   write a consistent copy of the database to data/backups/
+//   npm run security-log [-- --days 30] [--failures]   show the security log (decision 0011)
 import path from 'node:path';
 import fs from 'node:fs';
 import { openDb } from './db.js';
 import { loadConfig } from './config.js';
 import readline from 'node:readline';
 import { generatePassword, hash, hashPassword, newToken, normalizePassword, passwordProblem } from './auth.js';
-import { categorize, cleanName, parseItemInput } from './logic.js';
+import { categorize, cleanName, formatEvent, parseItemInput } from './logic.js';
 import { encryptToken, loadLinkKey } from './linkcrypto.js';
 
 /** Ask for input without showing what is typed. Also works when input is piped (one line per answer). */
@@ -111,8 +112,26 @@ if (cmd === 'create-admin') {
   const file = path.join(dir, `app-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   console.log(`Backup written: ${file}`);
+} else if (cmd === 'security-log') {
+  // security-log [--days N] [--failures]: the security log, oldest first, so the newest is at the bottom.
+  // Only readable here on the server, on purpose: the web app has no way to show it (decision 0011).
+  const i = args.indexOf('--days');
+  const days = i >= 0 ? Number(args[i + 1]) : 7;
+  if (!Number.isInteger(days) || days < 1 || days > 90) {
+    console.error('--days must be a whole number from 1 to 90 (the log keeps 90 days).');
+    process.exit(1);
+  }
+  const failuresOnly = args.includes('--failures');
+  const { timezone } = db.prepare('SELECT timezone FROM settings WHERE id = 1').get();
+  const rows = db.prepare(
+    `SELECT e.at, e.type, e.actor_id, a.name AS actor_name, e.target_id, t.name AS target_name, e.ip, e.detail
+     FROM events e LEFT JOIN members a ON a.id = e.actor_id LEFT JOIN members t ON t.id = e.target_id
+     WHERE e.at >= ? ORDER BY e.id`,
+  ).all(Date.now() - days * 86400 * 1000).filter((e) => !failuresOnly || /fail|rate_limited/.test(e.type));
+  console.log(`Security log, last ${days} days (${timezone} time)${failuresOnly ? ', failures only' : ''}: ${rows.length} events. "!" = failed or blocked.\n`);
+  for (const e of rows) console.log(formatEvent(e, timezone));
 } else {
-  console.log('Usage: node src/cli.js create-admin "Name" | set-password "Name" [--generate | --off] | seed-demo | backup');
+  console.log('Usage: node src/cli.js create-admin "Name" | set-password "Name" [--generate | --off] | seed-demo | backup | security-log [--days N] [--failures]');
   process.exit(1);
 }
 rl?.close();

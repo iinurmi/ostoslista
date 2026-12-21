@@ -96,7 +96,6 @@ test('every admin endpoint is forbidden for members and anonymous users', async 
     ['POST', `/api/admin/members/${bob.id}/link`, {}],
     ['DELETE', `/api/admin/members/${bob.id}`, {}],
     ['PATCH', '/api/admin/settings', { name: 'Hacked' }],
-    ['GET', '/api/admin/events'],
     ['GET', '/api/admin/catalog'],
     ['POST', '/api/admin/categories', { name: 'Evil' }],
     ['PATCH', '/api/admin/categories/1', { name: 'Evil' }],

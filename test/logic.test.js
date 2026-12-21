@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  categorize, cleanName, cleanQty, cleanText, editDistance, groupItems, isValidTimezone, normalizeText, parseItemInput, todayIn, truncateIp,
+  categorize, cleanName, cleanQty, cleanText, editDistance, groupItems, isValidTimezone, formatEvent, normalizeText, parseItemInput, todayIn, truncateIp,
   validateOrder,
 } from '../src/logic.js';
 import { SEED_CATEGORIES, seedKeywords } from '../src/seed.js';
@@ -151,4 +151,13 @@ test('truncateIp keeps only the network part of an address', () => {
   assert.equal(truncateIp('2001:db8::1'), '2001:db8:0::');
   assert.equal(truncateIp('::1'), '0:0:0::');
   for (const bad of ['unknown', '', 'fe80::1%eth0', '1.2.3', 'not:an:ip', '1::2::3', undefined]) assert.equal(truncateIp(bad), null, String(bad));
+});
+
+test('formatEvent writes one readable line per security event', () => {
+  const at = Date.UTC(2026, 11, 21, 7, 24); // 09:24 in Helsinki
+  const ok = formatEvent({ at, type: 'link.new', actor_id: 1, actor_name: 'Boss', target_id: 2, target_name: null, ip: '127.0.0.0', detail: 'logged_out_everywhere' }, 'Europe/Helsinki');
+  assert.match(ok, /^  2026-12-21 09:24  Made a new login link\s+Boss → #2\s+127\.0\.0\.0\s+logged_out_everywhere$/);
+  const fail = formatEvent({ at, type: 'login.link.fail', actor_id: null, target_id: null, ip: null, detail: null }, 'Europe/Helsinki');
+  assert.match(fail, /^! 2026-12-21 09:24  Wrong or old login link\s+-$/);
+  assert.match(formatEvent({ at, type: 'something.new' }, 'UTC'), /something\.new/, 'unknown types still show');
 });

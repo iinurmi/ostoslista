@@ -110,13 +110,6 @@ input[type=text], input[type=password], select {
 .linkslot { flex-basis: 100%; }
 .linkslot:empty { display: none; }
 .linkbox { background: var(--bg); border: 1px dashed var(--accent); border-radius: 10px; padding: 10px; margin-top: 8px; font-size: 13px; }
-.event { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
-.event:first-child { border-top: 0; }
-.event .when { color: var(--muted); font-variant-numeric: tabular-nums; }
-.event .what { font-weight: 600; }
-.event.bad .what { color: var(--no); }
-.event .who { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
-.events .btn { margin-top: 6px; }
 .linkhint { color: var(--muted); margin-bottom: 6px; overflow-wrap: break-word; }
 .linkfield { width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 12px ui-monospace, monospace; margin-bottom: 8px; }
 .profile { max-width: 720px; margin: 0 auto; padding: 0 16px; }

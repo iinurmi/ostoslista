@@ -29,7 +29,7 @@ A starting point for small, private web apps for a few people (a family, a team,
 
 ## Run on your laptop
 
-Needs Node.js 22.13 or newer.
+Needs Node.js 24 or newer (the Docker image uses 24.24.0).
 
 ```bash
 npm run create-admin -- "YourName"

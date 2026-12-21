@@ -82,6 +82,16 @@ cd /opt/my-app && docker compose exec -T server node --disable-warning=Experimen
 
 Logins and data are kept. Database changes run automatically. Check `CHANGELOG.md` for steps marked **⚠️ Deploy**.
 
+## Reading the security log
+
+The app records logins, failed logins, blocked attempts and admin changes (no passwords or links, addresses shortened, kept 90 days). It isn't shown in the app: only you can read it, here on the server. Last 7 days:
+
+```bash
+cd /opt/my-app && docker compose exec -T server node --disable-warning=ExperimentalWarning src/cli.js security-log
+```
+
+Add `--days 30` for a longer period (up to 90), or `--failures` to see only failed and blocked attempts. Lines starting with `!` are failures. Things worth a closer look: many failures in a row, a login from a network you don't recognise, or a "Viewed login link" / "Made a new login link" you didn't do.
+
 ## Restoring a backup
 
 ```bash
