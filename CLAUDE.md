@@ -4,7 +4,7 @@
 A small, private, mobile-first web app for a few people, built from the **small-app-template** (which grew out of the CS Team Calendar). Self-hosted on a Hetzner server with Docker, next to other apps on the same domain. The maintainer is not a full-time developer, so explain changes in plain language and keep steps safe and click-by-click.
 
 ## Stack (see docs/decisions/ for why)
-- Node.js 22, **zero npm dependencies**: `node:http`, `node:sqlite`, `node:test`. Don't add packages without a new decision record.
+- Node.js 24, **zero npm dependencies**: `node:http`, `node:sqlite`, `node:test`. Don't add packages without a new decision record.
 - `src/app.js` has routes, auth and authorization. `src/logic.js` has pure validation and helper functions. `src/db.js` has the schema and migrations. `src/cli.js` has admin commands. `src/auth.js` and `src/linkcrypto.js` are the login machinery: change them only with care and tests.
 - `public/` is plain JS and CSS, with no build step. Put user data into the DOM only via `textContent` or the `h()` helper (never `innerHTML`). The CSP forbids inline scripts and styles.
 - The app runs under a sub-path (`BASE_URL=https://example.fi/my-app`). In the frontend, never use root-absolute URLs (`"/..."`): use relative links, and send API calls through `api()` / `appUrl()`.

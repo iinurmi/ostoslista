@@ -5,7 +5,7 @@ A starting point for small, private web apps for a few people (a family, a team,
 - **Login without passwords:** everyone gets a personal secret link, opens it once on their phone and taps *Add to Home Screen*. Admins can also have a password, set only on the server.
 - **Admin screen:** add people, show or renew their link, make admins, deactivate.
 - **Security basics:** hashed tokens, strict security headers, CSRF and rate-limit protection, a hardened Docker container. There are about 55 automated tests.
-- **Zero dependencies:** plain Node.js 22 with built-in SQLite. Nothing to `npm install`, nothing to keep updating.
+- **Zero dependencies:** plain Node.js 24 with built-in SQLite. Nothing to `npm install`, nothing to keep updating.
 - **Runs next to other apps** on one server and one domain, e.g. `https://example.fi/my-app`, behind a shared Caddy (HTTPS).
 - **An example feature** (a shared list) that shows the pattern for adding your own: database migration, API, page, tests.
 
