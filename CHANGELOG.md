@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.8.0] – 2026-12-21
+
 ### Changed
 - **The security log is no longer shown in the app.** The Admin → Security log section from 0.7.0 is gone, and so is the web address behind it. The app still records the same events; only the developer can read them, on the server: `docker compose exec -T server node --disable-warning=ExperimentalWarning src/cli.js security-log` (see `docs/HOSTING.md`). Nobody can see who logged in from where through the website any more, not even admins. See [decision 0011](docs/decisions/0011-security-log-server-only.md).
 
