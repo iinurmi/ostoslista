@@ -12,6 +12,8 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.7.0] – 2026-12-21
+
 ### Added
 - **Security audits.** A checklist ([docs/security/owasp-checklist.md](docs/security/owasp-checklist.md)) shows how the app meets the OWASP secure coding practices and lists the open gaps. Say "security audit" to Claude to re-check it and get a dated report in `docs/security/audits/`. A new automatic test (`test/guardrails.test.js`) stops common risky code from slipping in, and each release now does a quick security check. See [decision 0009](docs/decisions/0009-owasp-security-audit.md).
 
