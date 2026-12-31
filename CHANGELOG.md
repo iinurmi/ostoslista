@@ -12,6 +12,11 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.11.1] – 2026-12-31
+
+### Fixed
+- **No more accidental zooming or text selecting on phones.** Double-tapping no longer zooms the page, and a long press on a button, tab or heading no longer selects its text. You can still zoom with two fingers, and still select item names.
+
 ## [0.11.0] – 2026-12-31
 
 ### Added
