@@ -139,6 +139,13 @@ const MIGRATIONS = [
   );
   CREATE INDEX events_at ON events(at);
   `,
+  // v5: unknown words an admin has cleared from the "Unknown words" list without saving them to a category.
+  `
+  CREATE TABLE hidden_words (
+    word TEXT PRIMARY KEY,        -- normalised, like keywords.word
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
 
 export function openDb(file) {

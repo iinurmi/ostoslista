@@ -239,6 +239,9 @@ body.is-dragging { user-select: none; -webkit-user-select: none; overscroll-beha
 .catpanel .adminrow { border-top: 0; }
 .words { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .word { display: inline-flex; align-items: center; gap: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 99px; padding: 2px 4px 2px 10px; font-size: 13px; }
+.adminrow .clear { flex: none; background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; min-height: 40px; padding: 6px 8px; }
+.hiddenwords { margin: 0 0 16px; }
+.hiddenwords summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 8px 0; }
 .word.learned { border-color: var(--accent); }
 .word .x { background: none; border: 0; color: var(--muted); padding: 2px 6px; font-size: 15px; line-height: 1; }
 .listcard.plain:not(.subbody, :has(.handle)) .newrow .plus { margin-left: 0; } /* rows without a handle */

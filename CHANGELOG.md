@@ -12,6 +12,11 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.11.0] – 2026-12-31
+
+### Added
+- **Clear unknown words without saving them.** In Admin → Unknown words, tap **×** to clear one word, or **Clear all**. Nothing is removed from the lists or the history, and a cleared word stays away even if someone adds it again. **Undo** brings it back right away, and **Cleared words** lets you bring it back later. ⚠️ Deploy: adds a database table, created automatically on start; the update command's backup is the way back.
+
 ## [0.10.0] – 2026-12-31
 
 ### Changed

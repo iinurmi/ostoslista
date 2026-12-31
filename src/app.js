@@ -275,6 +275,7 @@ export function createApp({ db, config }) {
       `INSERT INTO keywords (word, category_id, learned, created_by) VALUES (?, ?, 1, ?)
        ON CONFLICT(word) DO UPDATE SET category_id = excluded.category_id, learned = 1, created_by = excluded.created_by`,
     ).run(word, categoryId, memberId);
+    q('DELETE FROM hidden_words WHERE word = ?').run(word);
   }
   function addItem(list, text, qty, memberId, keywords, sublistId = null) {
     if (q('SELECT COUNT(*) n FROM list_items WHERE list_id = ?').get(list.id).n >= 500) {
@@ -746,10 +747,13 @@ export function createApp({ db, config }) {
       const w = normalizeText(r.text);
       if (w) unknown.set(w, (unknown.get(w) || 0) + 1);
     }
+    const hidden = new Set(q('SELECT word FROM hidden_words').all().map((r) => r.word));
+    const words = [...unknown].map(([word, count]) => ({ word, count })).sort((a, b) => b.count - a.count || a.word.localeCompare(b.word, 'fi'));
     return {
       stores, categories,
       lists: q('SELECT id, name, position, sorted FROM lists ORDER BY position, id').all().map((l) => ({ ...l, sorted: Boolean(l.sorted) })),
-      unknown: [...unknown].map(([word, count]) => ({ word, count })).sort((a, b) => b.count - a.count || a.word.localeCompare(b.word, 'fi')),
+      unknown: words.filter((u) => !hidden.has(u.word)),
+      hidden: words.filter((u) => hidden.has(u.word)).map((u) => u.word),
     };
   });
 
@@ -858,6 +862,20 @@ export function createApp({ db, config }) {
     const { changes } = q('DELETE FROM keywords WHERE word = ?').run(normalizeText(ctx.params.word));
     if (!changes) throw new HttpError(404, 'word not found');
     tx(db, () => recategorizeOpen());
+    return { ok: true };
+  });
+
+  // Clears words from the "Unknown words" list without saving them (hidden: true), or brings them back (false).
+  // The items themselves are not touched: they stay under Muut and in the history.
+  route('POST', '/api/admin/hidden-words', (ctx) => {
+    requireAdmin(ctx);
+    const { words, hidden } = ctx.body;
+    if (typeof hidden !== 'boolean') throw bad('hidden must be true/false');
+    if (!Array.isArray(words) || !words.length || words.length > 1000) throw bad('words must be a list of 1-1000 words');
+    const clean = words.map((w) => normalizeText(cleanText(w, { field: 'word', max: 120 })));
+    if (clean.some((w) => !w)) throw bad('word must contain letters or digits');
+    const change = hidden ? q('INSERT OR IGNORE INTO hidden_words (word) VALUES (?)') : q('DELETE FROM hidden_words WHERE word = ?');
+    tx(db, () => clean.forEach((w) => change.run(w)));
     return { ok: true };
   });
 

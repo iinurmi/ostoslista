@@ -30,21 +30,27 @@ function toast(msg, err = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.className = 'toast'), err ? 3500 : 1400);
 }
-/** A message with an Undo button, shown longer. `undoId` comes from the server with every move. */
-function undoToast(msg, undoId) {
+/** A message with an Undo button, shown longer. */
+function undoToast(msg, undo) {
   toast(msg);
   const t = $('toast');
   t.classList.add('has-undo');
   const btn = h('button', { class: 'undo', onclick: run(async () => {
     btn.disabled = true; // a double tap must not send it twice
-    try {
-      await api('POST', `/api/undo/${undoId}`);
-      toast('Moved back ✓');
-    } finally { await refresh(); }
+    await undo();
   }) }, 'Undo');
   t.replaceChildren(h('span', { text: msg }), btn);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+}
+/** The same for a moved item. `undoId` comes from the server with every move. */
+function moveToast(msg, undoId) {
+  undoToast(msg, async () => {
+    try {
+      await api('POST', `/api/undo/${undoId}`);
+      toast('Moved back ✓');
+    } finally { await refresh(); }
+  });
 }
 // API paths are written as "/api/..." but requested relative to the page, so the app also works
 // under a sub-path like https://example.fi/ostoslista/.
@@ -466,7 +472,7 @@ async function moveItem(it, categoryId, label) {
   const from = S.categories.find((c) => c.id === it.category_id)?.name || 'Muut';
   const { undo } = await api('PATCH', `/api/items/${it.id}`, { category_id: categoryId });
   const to = categoryId === null ? 'Muut' : label;
-  undoToast(from === to ? `Remembered: ${it.text} → ${to}` : `${it.text}: ${from} → ${to}`, undo);
+  moveToast(from === to ? `Remembered: ${it.text} → ${to}` : `${it.text}: ${from} → ${to}`, undo);
   await refresh();
 }
 
@@ -522,7 +528,7 @@ function openAddWord(it, li) {
 async function moveToList(it, sublistId) {
   const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: sublistId });
   const name = sublistId === null ? 'main list' : S.data.sublists.find((s) => s.id === sublistId)?.name;
-  undoToast(`${it.text} → ${name}`, undo);
+  moveToast(`${it.text} → ${name}`, undo);
   await refresh();
 }
 
@@ -832,6 +838,18 @@ async function showMyLink(slot) {
 const catOptions = (cats, selected) => [h('option', { value: '' }, 'Choose category…'),
   ...cats.map((c) => h('option', { value: c.id, selected: c.id === selected }, c.name))];
 
+/** Clears words from the "Unknown words" list without saving them to a category. */
+async function hideWords(words) {
+  const send = (hidden) => api('POST', '/api/admin/hidden-words', { words, hidden });
+  await send(true);
+  render();
+  undoToast(words.length === 1 ? `${words[0]} cleared` : `${words.length} words cleared`, async () => {
+    await send(false);
+    toast('Brought back ✓');
+    render();
+  });
+}
+
 function catalogAdmin(cat) {
   const out = [];
   const byName = cat.categories;
@@ -839,7 +857,7 @@ function catalogAdmin(cat) {
   // 1. Words nobody has sorted yet
   if (cat.unknown.length) {
     out.push(h('h2', { text: `Unknown words (${cat.unknown.length})` }),
-      h('p', { class: 'hint', text: 'These landed in "Muut". Pick a category to teach the app; if it is a typo, fix it on the list instead.' }),
+      h('p', { class: 'hint', text: 'These landed in "Muut". Pick a category to teach the app, or tap × to clear a word without saving it. Clearing does not remove anything from the lists or the history.' }),
       h('div', { class: 'card' }, cat.unknown.map((u) => {
         const sel = h('select', { 'aria-label': `Category for ${u.word}` }, catOptions(byName));
         return h('form', { class: 'adminrow', onsubmit: run(async () => {
@@ -848,8 +866,18 @@ function catalogAdmin(cat) {
           toast(`${u.word} → ${sel.selectedOptions[0].textContent} ✓`);
           render();
         }) }, h('span', { class: 'nm', text: u.word + (u.count > 1 ? ` (${u.count}×)` : '') }), sel,
-        h('button', { class: 'btn small primary', type: 'submit' }, 'Save'));
-      })));
+        h('button', { class: 'btn small primary', type: 'submit' }, 'Save'),
+        h('button', { class: 'clear', type: 'button', 'aria-label': `Clear ${u.word}`, title: 'Clear without saving', onclick: run(() => hideWords([u.word])) }, '×'));
+      }), cat.unknown.length > 1 ? h('div', { class: 'row' }, h('span', { class: 'spacer' }),
+        confirmButton('Clear all', `Clear ${cat.unknown.length} words without saving?`, 'btn small', run(() => hideWords(cat.unknown.map((u) => u.word))))) : null));
+  }
+  if (cat.hidden.length) {
+    out.push(h('details', { class: 'hiddenwords' }, h('summary', { text: `Cleared words (${cat.hidden.length})` }),
+      h('p', { class: 'hint', text: 'Tap a word to bring it back to the unknown words.' }),
+      h('div', { class: 'words' }, cat.hidden.map((w) => h('button', { class: 'btn small', onclick: run(async () => {
+        await api('POST', '/api/admin/hidden-words', { words: [w], hidden: false });
+        render();
+      }) }, w)))));
   }
 
   // 2. Store order + categories

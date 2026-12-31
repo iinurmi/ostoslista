@@ -106,6 +106,7 @@ test('every admin endpoint is forbidden for members and anonymous users', async 
     ['GET', '/api/admin/keywords'],
     ['POST', '/api/admin/keywords', { word: 'evil', category_id: 1 }],
     ['DELETE', '/api/admin/keywords/maito', {}],
+    ['POST', '/api/admin/hidden-words', { words: ['evil'], hidden: true }],
     ['POST', '/api/admin/lists', { name: 'Evil' }],
     ['PATCH', '/api/admin/lists/1', { name: 'Evil' }],
     ['DELETE', '/api/admin/lists/2', {}],

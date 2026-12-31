@@ -279,6 +279,32 @@ test('admin: unknown words are listed, and teaching one sorts the waiting items'
   assert.equal((await admin('POST', '/api/admin/keywords', { word: 'x', category_id: 99999 })).status, 404);
 });
 
+test('admin: unknown words can be cleared without saving, and brought back', async () => {
+  clearList();
+  const hide = (words, hidden = true) => admin('POST', '/api/admin/hidden-words', { words, hidden });
+  const catalog = async () => (await admin('GET', '/api/admin/catalog')).json;
+  const has = (list, w) => list.some((u) => (u.word ?? u) === w);
+  const it = (await add(aCookie, 'Qwxyz!')).json.item;
+  await add(aCookie, 'zzyzx');
+  assert.equal((await hide(['Qwxyz!', 'zzyzx'])).status, 200);
+  let c = await catalog();
+  assert.ok(!has(c.unknown, 'qwxyz') && !has(c.unknown, 'zzyzx'));
+  assert.ok(has(c.hidden, 'qwxyz') && has(c.hidden, 'zzyzx'));
+  assert.equal((await getList()).groups[0].name, 'Muut', 'the items stay on the list');
+  assert.equal(t.db.prepare("SELECT 1 FROM keywords WHERE word = 'qwxyz'").get(), undefined, 'nothing is learned');
+  await add(aCookie, 'qwxyz');
+  assert.ok(!has((await catalog()).unknown, 'qwxyz'), 'stays cleared when added again');
+  await hide(['zzyzx'], false);
+  assert.ok(has((await catalog()).unknown, 'zzyzx'));
+  // Sorting it on the list later still works, and forgets that it was cleared
+  await patch(it.id, { category_id: cat('Mausteet') });
+  await patch(it.id, { category_id: null });
+  assert.ok(has((await catalog()).unknown, 'qwxyz'));
+  for (const body of [{}, { words: [], hidden: true }, { words: 'x', hidden: true }, { words: ['!!!'], hidden: true }, { words: [1], hidden: true }, { words: ['x'] }]) {
+    assert.equal((await admin('POST', '/api/admin/hidden-words', body)).status, 400);
+  }
+});
+
 test('admin: stores can be added (copying an order), renamed, reordered and deleted', async () => {
   const r = await admin('POST', '/api/admin/stores', { name: 'Lidl', copy_from: smarket.id });
   assert.equal(r.status, 200, r.text);
