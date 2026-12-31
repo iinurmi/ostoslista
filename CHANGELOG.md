@@ -12,6 +12,18 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.9.0] – 2026-12-31
+
+### Added
+- **Add a new word right from the list.** When the app asks "Did you mean …?" but the word is correct, tap **Add word** next to **Fix**, check the heading and tap **Add**. The app remembers the word and stops asking. Everyone can do this; no visit to the admin page needed.
+- **Undo a move.** After you move an item to another heading or a named list, the message shows where it went and has an **Undo** button for 6 seconds. Undo also restores what the app had remembered about the word, so a wrong move no longer teaches it the wrong heading.
+
+### Changed
+- **Hold ⠿ briefly to drag on a phone.** A quick swipe over the handle no longer moves the item. Hold for a moment until the row is highlighted, then drag. Tapping ⠿ to choose a heading works as before, and so does dragging with a mouse.
+
+### Fixed
+- **An interrupted drag no longer moves the item.** If the phone cut the drag short (for example with a system gesture), the app treated it as a drop.
+
 ## [0.8.0] – 2026-12-21
 
 ### Changed

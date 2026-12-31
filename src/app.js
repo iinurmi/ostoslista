@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { tx } from './db.js';
 import { decryptToken, encryptToken } from './linkcrypto.js';
 import {
@@ -425,8 +426,56 @@ export function createApp({ db, config }) {
     return { moved };
   });
 
+  // Undo for moves: what an item and its word looked like before. Kept in memory for a minute, only for the member
+  // who made the move. The app gets just an id, so nothing it sends back has to be trusted.
+  const UNDO_MS = 60_000;
+  const undos = new Map();
+  const itemPlace = (id) => q('SELECT id, category_id, suggestion, sublist_id, checked, checked_by, checked_at FROM list_items WHERE id = ?').get(id);
+  const keywordRow = (word) => q('SELECT word, category_id, learned, created_by, created_at FROM keywords WHERE word = ?').get(word) ?? null;
+  function rememberUndo(memberId, undo) {
+    const now = Date.now();
+    for (const [k, u] of undos) if (u.expires < now) undos.delete(k);
+    while (undos.size >= 500) undos.delete(undos.keys().next().value);
+    const id = randomUUID();
+    undos.set(id, { ...undo, memberId, expires: now + UNDO_MS });
+    return id;
+  }
+  route('POST', '/api/undo/:id', (ctx) => {
+    const m = requireMember(ctx);
+    const u = undos.get(ctx.params.id);
+    if (!u || u.memberId !== m.id || u.expires < Date.now()) throw new HttpError(404, 'too late to undo');
+    undos.delete(ctx.params.id);
+    const exists = (table, id) => id === null || Boolean(table === 'categories'
+      ? q('SELECT 1 FROM categories WHERE id = ?').get(id) : q('SELECT 1 FROM sublists WHERE id = ?').get(id));
+    const unchanged = (was, now) => now && now.category_id === was.category_id && now.sublist_id === was.sublist_id && now.checked === was.checked;
+    const [main, ...twins] = u.items;
+    const now = itemPlace(main.before.id);
+    if (!unchanged(main.after, now) || !exists('categories', main.before.category_id) || !exists('sublists', main.before.sublist_id)) {
+      throw new HttpError(409, 'the item has changed since, so it was not moved back');
+    }
+    tx(db, () => {
+      // Items that someone has changed since the move are left alone.
+      for (const { before: b, after } of [main, ...twins.filter((x) => unchanged(x.after, itemPlace(x.before.id)))]) {
+        q(`UPDATE list_items SET category_id = ?, suggestion = ?, sublist_id = ?, checked = ?, checked_by = (SELECT id FROM members WHERE id = ?),
+           checked_at = ?, updated_at = datetime('now') WHERE id = ?`)
+          .run(b.category_id, b.suggestion, b.sublist_id, b.checked, b.checked_by, b.checked_at, after.id);
+      }
+      // The word goes back to what it was, unless someone has taught it something else in the meantime.
+      if (u.word && (keywordRow(u.word)?.category_id ?? null) === (u.keywordAfter?.category_id ?? null)) {
+        const k = u.keywordBefore;
+        q('DELETE FROM keywords WHERE word = ?').run(u.word);
+        if (k && exists('categories', k.category_id)) {
+          q('INSERT INTO keywords (word, category_id, learned, created_by, created_at) VALUES (?, ?, ?, (SELECT id FROM members WHERE id = ?), ?)')
+            .run(k.word, k.category_id, k.learned, k.created_by, k.created_at);
+        }
+      }
+    });
+    return { item: itemView(main.before.id) };
+  });
+
   // Edit an item: line (as typed), text, qty, checked, category_id (null = Muut), or sublist_id (null = the active list).
   // A new category is remembered for the word. Moving to a named list takes the item out of the cart.
+  // A plain move (only category_id or only sublist_id) also returns `undo`, an id for POST /api/undo/:id.
   route('PATCH', '/api/items/:id', (ctx) => {
     const m = requireMember(ctx);
     const it = getItem(ctx.params.id);
@@ -451,6 +500,10 @@ export function createApp({ db, config }) {
     }
     const text = b.text !== undefined ? cleanItemText(b.text) : it.text;
     const qty = b.qty !== undefined ? cleanQty(b.qty) : it.qty;
+    const plainMove = ['text', 'qty', 'checked'].every((k) => b[k] === undefined);
+    const word = b.category_id !== undefined ? normalizeText(text) : null;
+    const before = [itemPlace(it.id)];
+    const keywordBefore = word ? keywordRow(word) : null;
     tx(db, () => {
       let { category_id: categoryId, suggestion } = it;
       if (b.text !== undefined && text !== it.text) ({ categoryId, suggestion } = classify(list, text));
@@ -474,10 +527,15 @@ export function createApp({ db, config }) {
       if (b.category_id !== undefined) {
         const same = q('SELECT id, text FROM list_items WHERE checked = 0 AND id != ? AND list_id IN (SELECT id FROM lists WHERE sorted = 1)').all(it.id)
           .filter((o) => normalizeText(o.text) === normalizeText(text));
+        before.push(...same.map((o) => itemPlace(o.id)));
         for (const o of same) q('UPDATE list_items SET category_id = ?, suggestion = NULL WHERE id = ?').run(categoryId, o.id);
       }
     });
-    return { item: itemView(it.id) };
+    if (!plainMove) return { item: itemView(it.id) };
+    const undo = rememberUndo(m.id, {
+      items: before.map((x) => ({ before: x, after: itemPlace(x.id) })), word, keywordBefore, keywordAfter: word ? keywordRow(word) : null,
+    });
+    return { item: itemView(it.id), undo };
   });
 
   route('DELETE', '/api/items/:id', (ctx) => {

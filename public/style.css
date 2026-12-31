@@ -129,6 +129,11 @@ input[type=text], input[type=password], select {
   opacity: 0; transition: .2s; pointer-events: none; z-index: 10; max-width: calc(100% - 32px);
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.has-undo { display: flex; align-items: center; gap: 12px; width: max-content; padding: 4px 6px 4px 16px; border-radius: 22px; }
+.toast.has-undo span { overflow-wrap: anywhere; min-width: 0; }
+.toast.has-undo.show { pointer-events: auto; }
+.toast.has-undo:not(.show) { visibility: hidden; }
+.toast .undo { flex: none; min-height: 40px; padding: 0 12px; background: none; border: 0; color: inherit; font: inherit; font-weight: 800; text-decoration: underline; }
 .toast.err { background: var(--no-fill); color: #FEFEFE; }
 
 /* Shopping list */
@@ -189,13 +194,15 @@ input[type=text], input[type=password], select {
 .handle.small { width: 28px; height: 24px; font-size: 15px; }
 .newrow { border-top: 1px solid var(--line-soft); cursor: text; }
 .newrow .plus { flex: none; width: 30px; margin-left: 30px; text-align: center; font-size: 22px; color: var(--muted); }
-.suggest { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: -6px 0 8px 68px; font-size: 13px; color: var(--clay-text); }
+.suggest { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: -6px 0 8px 68px; font-size: 13px; color: var(--clay-text); }
+.suggest span { flex-basis: 100%; } /* the question on its own line, the buttons side by side below */
 
 /* Dragging */
 .ghost {
   position: fixed; z-index: 20; pointer-events: none; opacity: .95; background: var(--panel2);
   border: 1px solid var(--accent); border-radius: 8px; padding: 0 8px; box-shadow: 0 8px 24px var(--shadow);
 }
+.lifted { background: var(--soft); border-radius: 8px; box-shadow: 0 0 0 2px var(--accent); }
 .dragging { opacity: .3; }
 .drop-into { border-radius: 8px; background: var(--soft); box-shadow: inset 0 0 0 2px var(--accent); }
 .drop-before { box-shadow: inset 0 3px 0 var(--accent); }

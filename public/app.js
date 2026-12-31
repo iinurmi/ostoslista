@@ -30,6 +30,22 @@ function toast(msg, err = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.className = 'toast'), err ? 3500 : 1400);
 }
+/** A message with an Undo button, shown longer. `undoId` comes from the server with every move. */
+function undoToast(msg, undoId) {
+  toast(msg);
+  const t = $('toast');
+  t.classList.add('has-undo');
+  const btn = h('button', { class: 'undo', onclick: run(async () => {
+    btn.disabled = true; // a double tap must not send it twice
+    try {
+      await api('POST', `/api/undo/${undoId}`);
+      toast('Moved back ✓');
+    } finally { await refresh(); }
+  }) }, 'Undo');
+  t.replaceChildren(h('span', { text: msg }), btn);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+}
 // API paths are written as "/api/..." but requested relative to the page, so the app also works
 // under a sub-path like https://example.fi/ostoslista/.
 const appUrl = (p) => new URL(p.replace(/^\//, ''), document.baseURI).href;
@@ -417,9 +433,11 @@ function itemRow(it) {
     li.append(h('div', { class: 'suggest' },
       h('span', { text: `Did you mean “${it.suggestion}”?` }),
       h('button', { class: 'btn small', onclick: run(async () => {
+        S.editing = null;
         await api('PATCH', `/api/items/${it.id}`, { text: it.suggestion });
         await refresh();
-      }) }, 'Fix')));
+      }) }, 'Fix'),
+      h('button', { class: 'btn small', 'aria-label': `Add word ${it.text}`, onclick: () => openAddWord(it, li) }, 'Add word')));
   }
   return li;
 }
@@ -433,8 +451,10 @@ function storeOrderCategories() {
 }
 
 async function moveItem(it, categoryId, label) {
-  await api('PATCH', `/api/items/${it.id}`, { category_id: categoryId });
-  if (categoryId !== null) toast(`Remembered: ${it.text} → ${label} ✓`);
+  const from = S.categories.find((c) => c.id === it.category_id)?.name || 'Muut';
+  const { undo } = await api('PATCH', `/api/items/${it.id}`, { category_id: categoryId });
+  const to = categoryId === null ? 'Muut' : label;
+  undoToast(from === to ? `Remembered: ${it.text} → ${to}` : `${it.text}: ${from} → ${to}`, undo);
   await refresh();
 }
 
@@ -467,9 +487,27 @@ function openPicker(it, li) {
   (sel || box.querySelector('button'))?.focus();
 }
 
+/** "Add word" next to "Did you mean …?": the word is right, so save it under a heading (the guessed one is preselected). */
+function openAddWord(it, li) {
+  document.querySelectorAll('.picker').forEach((p) => p.remove());
+  const sel = h('select', { 'aria-label': `Heading for ${it.text}` },
+    storeOrderCategories().map((c) => h('option', { value: c.id, selected: c.id === it.category_id }, c.name)));
+  const box = h('div', { class: 'picker' },
+    h('label', { text: `Add “${it.text}” to heading` }), sel,
+    h('div', { class: 'row' }, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small', onclick: () => { S.editing = null; box.remove(); } }, 'Cancel'),
+      h('button', { class: 'btn small primary', onclick: run(async () => {
+        S.editing = null;
+        await moveItem(it, Number(sel.value), sel.selectedOptions[0].textContent);
+      }) }, 'Add')));
+  S.editing = it.id; // pause the auto-refresh while choosing
+  li.append(box);
+  sel.focus();
+}
+
 async function moveToSublist(it, s) {
-  await api('PATCH', `/api/items/${it.id}`, { sublist_id: s.id });
-  toast(`${it.text} → ${s.name} ✓`);
+  const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: s.id });
+  undoToast(`${it.text} → ${s.name}`, undo);
   await refresh();
 }
 
@@ -494,8 +532,8 @@ function subBody() {
 
     card.append(h('ul', { class: 'items' }, s.items.map((it) => h('li', { class: 'item' + (S.flash === it.id ? ' flash' : '') },
       h('button', { class: 'btn small up', 'aria-label': `Move ${it.text} to the active list`, title: 'Move to the active list', onclick: run(async () => {
-        await api('PATCH', `/api/items/${it.id}`, { sublist_id: null });
-        toast(`${it.text} → active list ✓`);
+        const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: null });
+        undoToast(`${it.text} → active list`, undo);
         await refresh();
       }) }, '↑'),
       h('span', { class: 'text static' }, h('span', { text: it.text }), it.qty ? h('span', { class: 'qty', text: it.qty }) : null),
@@ -582,8 +620,10 @@ function subBody() {
 /**
  * Drag with a handle (mouse or finger). Items can be dropped on another heading's group;
  * headings (admins) can be dropped before/after another heading. A tap without moving opens the picker.
+ * On a touch screen the handle must be held for a moment first, so a quick swipe over it moves nothing.
  * kind 'order' is the admin walking order: rows (li[data-cat]) inside what.list, saved with what.save(order).
  */
+const HOLD_MS = 200;
 function dragFrom(handle, source, what) {
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -597,6 +637,8 @@ function dragFrom(handle, source, what) {
     let lastY = e.clientY;
     let scrollTimer = null;
     S.editing = S.editing ?? 'drag';
+    let ready = e.pointerType !== 'touch';
+    const holdTimer = ready ? null : setTimeout(() => { ready = true; source.classList.add('lifted'); }, HOLD_MS);
 
     const clearMark = () => document.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
     const findTarget = (x, y) => {
@@ -622,6 +664,8 @@ function dragFrom(handle, source, what) {
       lastY = ev.clientY;
       if (!ghost) {
         if (Math.abs(ev.clientY - e.clientY) < 6 && Math.abs(ev.clientX - e.clientX) < 6) return;
+        if (!ready) return stop(); // moved before the hold was over: a swipe, not a drag
+        source.classList.remove('lifted');
         ghost = source.cloneNode(true);
         ghost.classList.add('ghost');
         ghost.style.width = `${rect.width}px`;
@@ -639,13 +683,18 @@ function dragFrom(handle, source, what) {
       ghost.style.top = `${ev.clientY - offsetY}px`;
       findTarget(ev.clientX, ev.clientY);
     };
-    const end = run(async (ev) => {
+    const stop = () => {
+      clearTimeout(holdTimer);
+      source.classList.remove('lifted');
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
       handle.removeEventListener('pointercancel', end);
       clearInterval(scrollTimer);
       clearMark();
       if (S.editing === 'drag') S.editing = null;
+    };
+    const end = run(async (ev) => {
+      stop();
       if (!ghost) { // a tap
         if (what.kind === 'item' && ev.type === 'pointerup') openPicker(what.item, source);
         return;
@@ -653,7 +702,7 @@ function dragFrom(handle, source, what) {
       ghost.remove();
       source.classList.remove('dragging');
       document.body.classList.remove('is-dragging');
-      if (!target) return;
+      if (!target || ev.type === 'pointercancel') return; // interrupted by the phone: not a drop
       if (target.dataset.sub) {
         const s = S.data.sublists.find((x) => x.id === Number(target.dataset.sub));
         if (s) await moveToSublist(what.item, s);

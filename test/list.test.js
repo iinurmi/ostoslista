@@ -103,6 +103,69 @@ test('moving an item to a category teaches the word for next time', async () => 
   assert.equal((await patch(a.id, { category_id: 'x' })).status, 400);
 });
 
+test('a word mistaken for a typo can be added to the guessed category', async () => {
+  clearList();
+  const it = (await add(aCookie, 'maitko')).json.item;
+  assert.equal(it.suggestion, 'maito');
+  // "Add word" with the guessed category unchanged: saves the word and drops the suggestion
+  const kept = (await patch(it.id, { category_id: it.category_id })).json.item;
+  assert.deepEqual([kept.text, kept.category_id, kept.suggestion], ['maitko', cat('Maidot'), null]);
+  const again = (await add(bCookie, 'Maitko')).json.item;
+  assert.deepEqual([again.category_id, again.suggestion], [cat('Maidot'), null], 'no suggestion next time');
+  t.db.prepare("DELETE FROM keywords WHERE word = 'maitko'").run();
+});
+
+test('undo puts a moved item, its twins and the word back', async () => {
+  clearList();
+  const undo = (id, cookie = aCookie) => t.req('POST', `/api/undo/${id}`, { cookie, body: {} });
+  const word = (w) => { const k = t.db.prepare('SELECT category_id, learned FROM keywords WHERE word = ?').get(w); return k && { ...k }; };
+  const original = word('maito');
+  const a = (await add(aCookie, 'maito')).json.item;
+  const twin = (await add(bCookie, 'Maito')).json.item;
+  const place = (id) => t.db.prepare('SELECT category_id FROM list_items WHERE id = ?').get(id).category_id;
+
+  const moved = (await patch(a.id, { category_id: cat('Kermat') })).json;
+  assert.ok(moved.undo);
+  assert.equal(place(twin.id), cat('Kermat'));
+  assert.equal((await undo(moved.undo, bCookie)).status, 404, 'only the member who moved it');
+  const back = await undo(moved.undo);
+  assert.equal(back.status, 200, back.text);
+  assert.equal(back.json.item.category_id, cat('Maidot'));
+  assert.equal(place(twin.id), cat('Maidot'));
+  assert.deepEqual(word('maito'), original, 'the starter word is exactly as before');
+  assert.equal((await undo(moved.undo)).status, 404, 'works once');
+
+  // A new word is forgotten again, and the typo suggestion comes back
+  const typo = (await add(aCookie, 'maitko')).json.item;
+  const m2 = (await patch(typo.id, { category_id: cat('Kermat') })).json;
+  assert.equal((await undo(m2.undo)).json.item.suggestion, 'maito');
+  assert.equal(word('maitko'), undefined);
+
+  // Moving to Muut forgets a learned word; undo brings it back
+  await patch(typo.id, { category_id: cat('Kermat') });
+  const m3 = (await patch(typo.id, { category_id: null })).json;
+  assert.equal(word('maitko'), undefined);
+  await undo(m3.undo);
+  assert.deepEqual(word('maitko'), { category_id: cat('Kermat'), learned: 1 });
+  t.db.prepare("DELETE FROM keywords WHERE word = 'maitko'").run();
+
+  // Someone else moved it in between: their move wins
+  const m4 = (await patch(a.id, { category_id: cat('Kermat') })).json;
+  const m5 = (await patch(a.id, { category_id: cat('Juustot') }, bCookie)).json;
+  assert.equal((await undo(m4.undo)).status, 409);
+  assert.equal(place(a.id), cat('Juustot'));
+  await undo(m5.undo, bCookie);
+  await patch(a.id, { category_id: cat('Maidot') });
+
+  // Named lists
+  const sub = (await t.req('POST', `/api/lists/${groceries.id}/sublists`, { cookie: aCookie, body: { name: 'UndoList' } })).json.sublist;
+  const m6 = (await patch(a.id, { sublist_id: sub.id })).json;
+  assert.equal(m6.item.sublist_id, sub.id);
+  assert.equal((await undo(m6.undo)).json.item.sublist_id, null);
+  await t.req('DELETE', `/api/sublists/${sub.id}`, { cookie: aCookie, body: {} });
+  assert.equal((await patch(a.id, { checked: true })).json.undo, undefined, 'only moves have undo');
+});
+
 test('Apteekki has no categories', async () => {
   const it = (await add(aCookie, 'maito', apteekki.id)).json.item;
   assert.equal(it.category_id, null);
