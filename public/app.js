@@ -250,29 +250,21 @@ async function homeView() {
       }),
     }, st.name)))) : null;
 
-  // The "+ List item" line at the bottom, like a notes app: type, press Enter, type the next one.
-  const newLine = h('input', { type: 'text', class: 'line', id: 'newLine', placeholder: 'List item', maxlength: 120,
-    autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterkeyhint: 'enter', 'aria-label': 'New item' });
-  newLine.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addLine(newLine, true); }
-  });
-  newLine.addEventListener('blur', () => addLine(newLine, false));
-  stayAboveKeyboard(newLine);
-
   return h('div', {}, listChips(render), stores,
-    h('div', { class: 'card listcard' + (list.sorted ? '' : ' plain') },
-      h('div', { id: 'openSlot' }, openBody()),
-      h('div', { class: 'item newrow', onclick: () => newLine.focus() }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), newLine)),
+    h('div', { class: 'card listcard mainlist' + (list.sorted ? '' : ' plain') },
+      h('div', { id: 'openSlot' }, groupsBody(S.data.groups)),
+      newItemLine('newLine', 'New item')),
     h('div', { id: 'cartSlot' }, cartBody()),
     h('div', { id: 'subSlot' }, subBody()));
 }
 
-async function addLine(input, keepFocus) {
+/** Adds the typed line to the main list, or to a named list (sublistId). */
+async function addLine(input, keepFocus, sublistId = null) {
   const text = input.value;
   if (!text.trim()) return;
   input.value = '';
   try {
-    const r = await api('POST', `/api/lists/${S.listId}/items`, { text });
+    const r = await api('POST', `/api/lists/${S.listId}/items`, { text, sublist_id: sublistId });
     S.flash = r.item.id;
     if (r.elsewhere) toast(`Note: ${r.item.text} is also on ${r.elsewhere}`);
   } catch (e) {
@@ -281,25 +273,40 @@ async function addLine(input, keepFocus) {
   }
   await fetchList();
   drawList();
-  if (keepFocus && document.activeElement !== input) input.focus({ preventScroll: true });
+  const line = $(input.id); // named lists are redrawn whole, so this may be a new element
+  if (keepFocus && line && document.activeElement !== line) line.focus({ preventScroll: true });
+}
+
+/** A "+ List item" line, like in a notes app: type, press Enter, type the next one. */
+function newItemLine(id, label, sublistId = null) {
+  const line = h('input', { type: 'text', class: 'line', id, placeholder: 'List item', maxlength: 120,
+    autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterkeyhint: 'enter', 'aria-label': label });
+  line.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addLine(line, true, sublistId); }
+  });
+  line.addEventListener('blur', () => addLine(line, false, sublistId));
+  stayAboveKeyboard(line);
+  return h('div', { class: 'item newrow', onclick: () => line.focus() }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), line);
 }
 
 /**
- * Redraws the list. While you are typing on the "+ List item" line, the line stays exactly where it
+ * Redraws the lists. While you are typing on a "+ List item" line, the line stays exactly where it
  * was on the screen (new items appear above it), and never hides behind the phone keyboard.
  */
 function drawList() {
-  const line = $('newLine');
-  const typing = line && document.activeElement === line;
-  const before = typing ? line.getBoundingClientRect().top : 0;
-  $('openSlot')?.replaceChildren(...openBody());
+  const old = document.activeElement?.dataset?.keepUp ? document.activeElement : null;
+  const before = old ? old.getBoundingClientRect().top : 0;
+  const typed = old?.value;
+  if (old && old.id !== 'newLine') old.value = ''; // about to be replaced: its blur must not add the half-typed text
+  $('openSlot')?.replaceChildren(...groupsBody(S.data.groups));
   $('cartSlot')?.replaceChildren(...cartBody());
   $('subSlot')?.replaceChildren(...subBody());
   S.flash = null;
-  if (typing) {
-    window.scrollBy(0, line.getBoundingClientRect().top - before);
-    keepLineVisible(line);
-  }
+  const line = old && $(old.id);
+  if (!line) return;
+  if (line !== old) { line.value = typed; line.focus({ preventScroll: true }); }
+  window.scrollBy(0, line.getBoundingClientRect().top - before);
+  keepLineVisible(line);
 }
 
 /**
@@ -341,10 +348,11 @@ function keepLineVisible(line) {
   else if (r.top < top) window.scrollBy(0, r.top - top);
 }
 
-/** Open items, grouped under small headings ("Muut" first). */
-function openBody() {
-  const { list, groups, checked } = S.data;
+/** Open items of the main list or a named list, grouped under small headings ("Muut" first). */
+function groupsBody(groups, isMain = true) {
+  const { list, checked } = S.data;
   if (!groups.length) {
+    if (!isMain) return [];
     return [h('p', { class: 'hint empty-list', text: checked.length ? 'Everything is in the cart.' : 'Empty list. Type below and press Enter.' })];
   }
   const canSortHeadings = list.sorted && S.me.role === 'admin' && list.store_id;
@@ -396,7 +404,11 @@ function itemRow(it) {
     li.append(grip);
     dragFrom(grip, li, { kind: 'item', item: it });
   }
-  li.append(h('button', { class: 'check', 'aria-label': it.checked ? `Put ${it.text} back` : `Got ${it.text}`, onclick: run(async () => {
+  // Ticking happens on the main list only (decision 0012). On a named list, ↑ takes the item there.
+  if (it.sublist_id !== null) {
+    li.append(h('button', { class: 'btn small up', 'aria-label': `Move ${it.text} to the main list`, title: 'Move to the main list',
+      onclick: run(() => moveToList(it, null)) }, '↑'));
+  } else li.append(h('button', { class: 'check', 'aria-label': it.checked ? `Put ${it.text} back` : `Got ${it.text}`, onclick: run(async () => {
     li.classList.toggle('done'); // feels instant in the shop; the server answer redraws it
     await api('PATCH', `/api/items/${it.id}`, { checked: !it.checked });
     await refresh();
@@ -415,7 +427,7 @@ function itemRow(it) {
   del.addEventListener('click', run(async () => { deleting = true; await api('DELETE', `/api/items/${it.id}`); S.editing = null; await refresh(); }));
   input.addEventListener('focus', () => { S.editing = it.id; li.classList.add('editing'); });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); input.blur(); $('newLine')?.focus(); }
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); $(it.sublist_id === null ? 'newLine' : `subLine${it.sublist_id}`)?.focus(); }
     if (e.key === 'Escape') { input.value = original; input.blur(); }
   });
   input.addEventListener('blur', run(async () => {
@@ -474,11 +486,12 @@ function openPicker(it, li) {
     }));
     box.append(h('label', { text: `Move “${it.text}” to heading` }), sel);
   }
-  if (S.data.sublists.length) {
-    box.append(h('label', { text: `Not this time? Move “${it.text}” to list` }),
-      h('div', { class: 'row' }, S.data.sublists.map((s) => h('button', { class: 'btn small', onclick: run(async () => {
+  const others = [{ id: null, name: 'Main list' }, ...S.data.sublists].filter((s) => s.id !== it.sublist_id);
+  if (others.length) {
+    box.append(h('label', { text: `${it.sublist_id === null ? 'Not this time? ' : ''}Move “${it.text}” to list` }),
+      h('div', { class: 'row' }, others.map((s) => h('button', { class: 'btn small', onclick: run(async () => {
         S.editing = null;
-        await moveToSublist(it, s);
+        await moveToList(it, s.id);
       }) }, s.name))));
   }
   box.append(h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, 'Cancel')));
@@ -505,76 +518,45 @@ function openAddWord(it, li) {
   sel.focus();
 }
 
-async function moveToSublist(it, s) {
-  const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: s.id });
-  undoToast(`${it.text} → ${s.name}`, undo);
+/** Moves an item to a named list, or to the main list (null). It keeps its heading. */
+async function moveToList(it, sublistId) {
+  const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: sublistId });
+  const name = sublistId === null ? 'main list' : S.data.sublists.find((s) => s.id === sublistId)?.name;
+  undoToast(`${it.text} → ${name}`, undo);
   await refresh();
 }
 
 /**
- * The tab's named lists ("Later", "Joulu") under the active list. Each is folded until tapped.
- * Items here are not shopped: move them back one by one (↑) or all at once.
+ * The tab's named lists ("Later", "Joulu") under the main list. Each is folded until tapped.
+ * They work like the main list, but items are not ticked here: move them back one by one (↑) or all at once.
  */
 function subBody() {
   const { sublists } = S.data;
   const out = sublists.map((s) => {
     const open = S.openSubs.has(s.id);
+    const count = s.groups.reduce((n, g) => n + g.items.length, 0);
     const card = h('section', { class: 'card sublist' + (open ? ' open' : ''), 'data-sub': s.id });
     card.append(h('button', { class: 'subhead', 'aria-expanded': String(open), onclick: () => {
       if (open) S.openSubs.delete(s.id); else S.openSubs.add(s.id);
       drawList();
     } },
       h('span', { class: 'subname', text: s.name }),
-      h('span', { class: 'badge', text: String(s.items.length) }),
+      h('span', { class: 'badge', text: String(count) }),
       h('span', { class: 'spacer' }),
       h('span', { class: 'chev', 'aria-hidden': 'true' }, open ? '▾' : '▸')));
     if (!open) return card;
 
-    card.append(h('ul', { class: 'items' }, s.items.map((it) => h('li', { class: 'item' + (S.flash === it.id ? ' flash' : '') },
-      h('button', { class: 'btn small up', 'aria-label': `Move ${it.text} to the active list`, title: 'Move to the active list', onclick: run(async () => {
-        const { undo } = await api('PATCH', `/api/items/${it.id}`, { sublist_id: null });
-        undoToast(`${it.text} → active list`, undo);
-        await refresh();
-      }) }, '↑'),
-      h('span', { class: 'text static' }, h('span', { text: it.text }), it.qty ? h('span', { class: 'qty', text: it.qty }) : null),
-      h('button', { class: 'x', 'aria-label': `Delete ${it.text}`, onclick: run(async () => {
-        await api('DELETE', `/api/items/${it.id}`);
-        await refresh();
-      }) }, '×')))));
-
-    // Add straight to this list. Pauses the auto-refresh while typing, like the main list.
-    const line = h('input', { type: 'text', class: 'line', id: `subLine${s.id}`, placeholder: `Add to ${s.name}`, maxlength: 120,
-      autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: false, enterkeyhint: 'enter', 'aria-label': `New item on ${s.name}` });
-    const addSub = async () => {
-      const text = line.value;
-      if (!text.trim()) return;
-      line.value = '';
-      try {
-        const r = await api('POST', `/api/lists/${S.listId}/items`, { text, sublist_id: s.id });
-        S.flash = r.item.id;
-        if (r.elsewhere) toast(`Note: ${r.item.text} is also on ${r.elsewhere}`);
-      } catch (e) {
-        line.value = text;
-        return toast(e.message, true);
-      }
-      S.editing = null;
-      await refresh();
-      $(`subLine${s.id}`)?.focus({ preventScroll: true });
-    };
-    line.addEventListener('focus', () => { S.editing = S.editing ?? 'sub'; });
-    line.addEventListener('blur', () => { if (S.editing === 'sub') S.editing = null; });
-    stayAboveKeyboard(line);
-    line.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSub(); } });
-    card.append(h('div', { class: 'item newrow subnew' }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), line));
+    card.append(h('div', { class: 'subbody listcard' + (S.data.list.sorted ? '' : ' plain') },
+      groupsBody(s.groups, false), newItemLine(`subLine${s.id}`, `New item on ${s.name}`, s.id)));
 
     const name = h('input', { type: 'text', value: s.name, maxlength: 32, required: true, 'aria-label': 'List name' });
     const actions = h('div', { class: 'row subactions' },
-      s.items.length ? h('button', { class: 'btn small primary', onclick: run(async () => {
+      count ? h('button', { class: 'btn small primary', onclick: run(async () => {
         const r = await api('POST', `/api/sublists/${s.id}/activate`);
         S.openSubs.delete(s.id);
-        toast(`${r.moved} moved to the active list ✓`);
+        toast(`${r.moved} moved to the main list ✓`);
         await refresh();
-      }) }, 'Add all to active list') : null,
+      }) }, 'Add all to main list') : null,
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => {
         const form = h('form', { class: 'row subrename', onsubmit: run(async () => {
@@ -585,7 +567,7 @@ function subBody() {
         actions.replaceWith(form);
         name.focus();
       } }, 'Rename'),
-      confirmButton('Delete', s.items.length ? `Delete list + ${s.items.length} items?` : 'Delete list?', 'btn small danger', run(async () => {
+      confirmButton('Delete', count ? `Delete list + ${count} items?` : 'Delete list?', 'btn small danger', run(async () => {
         await api('DELETE', `/api/sublists/${s.id}`);
         S.openSubs.delete(s.id);
         await refresh();
@@ -618,12 +600,15 @@ function subBody() {
 }
 
 /**
- * Drag with a handle (mouse or finger). Items can be dropped on another heading's group;
+ * Drag with a handle (mouse or finger). Items can be dropped on another heading of the
+ * same list, or anywhere on another list (the item then keeps its heading);
  * headings (admins) can be dropped before/after another heading. A tap without moving opens the picker.
  * On a touch screen the handle must be held for a moment first, so a quick swipe over it moves nothing.
  * kind 'order' is the admin walking order: rows (li[data-cat]) inside what.list, saved with what.save(order).
  */
 const HOLD_MS = 200;
+/** Which list a card shows: a named list's id, or null for the main list. */
+const listOf = (card) => (card.dataset.sub ? Number(card.dataset.sub) : null);
 function dragFrom(handle, source, what) {
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -643,22 +628,28 @@ function dragFrom(handle, source, what) {
     const clearMark = () => document.querySelectorAll('.drop-into, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop-into', 'drop-before', 'drop-after'));
     const findTarget = (x, y) => {
       clearMark();
-      const el = document.elementFromPoint(x, y)?.closest(what.kind === 'order' ? 'li[data-cat]' : what.kind === 'item' ? '.group, .sublist' : '.group');
+      const at = document.elementFromPoint(x, y);
       target = null;
-      if (!el) return;
-      if (what.kind === 'order' ? !what.list.contains(el) : !($('openSlot').contains(el) || (what.kind === 'item' && $('subSlot')?.contains(el)))) return;
+      if (!at) return;
       if (what.kind === 'item') {
-        if (el === source.closest('.group') && !el.dataset.sub) return;
-        if (!el.dataset.sub && !S.data.list.sorted) return; // plain tabs have no headings to move to
-        target = el;
-        el.classList.add('drop-into');
-      } else {
-        if (el === source || el.dataset.cat === '') return;
-        const r = el.getBoundingClientRect();
-        after = y > r.top + r.height / 2;
-        target = el;
-        el.classList.add(after ? 'drop-after' : 'drop-before');
+        const card = at.closest('.mainlist, .sublist');
+        if (!card) return;
+        if (listOf(card) !== what.item.sublist_id) target = card;
+        else {
+          const group = at.closest('.group');
+          // plain tabs have no headings to move to
+          if (group && group !== source.closest('.group') && S.data.list.sorted) target = group;
+        }
+        target?.classList.add('drop-into');
+        return;
       }
+      const el = at.closest(what.kind === 'order' ? 'li[data-cat]' : '.group');
+      if (!el || el === source || el.dataset.cat === '' || el.dataset.cat === String(what.categoryId)) return;
+      if (what.kind === 'order' && !what.list.contains(el)) return;
+      const r = el.getBoundingClientRect();
+      after = y > r.top + r.height / 2;
+      target = el;
+      el.classList.add(after ? 'drop-after' : 'drop-before');
     };
     const move = (ev) => {
       lastY = ev.clientY;
@@ -703,11 +694,7 @@ function dragFrom(handle, source, what) {
       source.classList.remove('dragging');
       document.body.classList.remove('is-dragging');
       if (!target || ev.type === 'pointercancel') return; // interrupted by the phone: not a drop
-      if (target.dataset.sub) {
-        const s = S.data.sublists.find((x) => x.id === Number(target.dataset.sub));
-        if (s) await moveToSublist(what.item, s);
-        return;
-      }
+      if (target.matches('.mainlist, .sublist')) return moveToList(what.item, listOf(target));
       const cat = target.dataset.cat === '' ? null : Number(target.dataset.cat);
       if (what.kind === 'item') {
         await moveItem(what.item, cat, target.querySelector('.grouphead span')?.textContent || 'Muut');

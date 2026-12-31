@@ -21,6 +21,7 @@ Records 0001–0005 come with the template (from the CS Team Calendar). Number y
 | [0009](0009-owasp-security-audit.md) | Regular security audits against an OWASP checklist (from the template's 0007) | Accepted |
 | [0010](0010-security-log.md) | Security log in the database, kept 90 days, with shortened addresses (from the template's 0008) | Accepted (amended by 0011) |
 | [0011](0011-security-log-server-only.md) | The security log is read only on the server (from the template's 0009) | Accepted |
+| [0012](0012-named-lists-like-main-list.md) | Named lists work like the main list, except ticking (adds to 0008) | Accepted |
 
 Template:
 

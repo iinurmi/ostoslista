@@ -12,6 +12,12 @@ Sections to use: **Added**, **Changed**, **Fixed**, **Removed**, **Security**.
 
 ## [Unreleased]
 
+## [0.10.0] – 2026-12-31
+
+### Changed
+- **Extra lists now work like the main list.** Lists such as "Later" or "Joulu" have the same headings, and you can edit an item by tapping it, drag it to another heading, and use "Did you mean …?" with **Fix** and **Add word**. You can also drag items between any two lists. They still fold away, and still have **Add all to main list**, **Rename** and **Delete**. Ticking items stays on the main list: tap ↑ to move an item there. See [decision 0012](docs/decisions/0012-named-lists-like-main-list.md).
+- The "active list" is now called the **main list** everywhere in the app.
+
 ## [0.9.0] – 2026-12-31
 
 ### Added

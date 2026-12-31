@@ -24,6 +24,7 @@ after(() => t.close());
 const add = (cookie, text, listId = groceries.id) => t.req('POST', `/api/lists/${listId}/items`, { cookie, body: { text } });
 const getList = (cookie = aCookie, listId = groceries.id) => t.req('GET', `/api/lists/${listId}`, { cookie }).then((r) => r.json);
 const patch = (id, body, cookie = aCookie) => t.req('PATCH', `/api/items/${id}`, { cookie, body });
+const texts = (sub) => sub.groups.flatMap((g) => g.items.map((i) => i.text));
 const clearList = () => t.db.prepare('DELETE FROM list_items').run();
 
 test('a new database has the tabs, stores and Prisma order', async () => {
@@ -310,7 +311,7 @@ test('admin: tabs can be added, renamed, switched to sorted and deleted', async 
   assert.equal(t.db.prepare('SELECT 1 FROM list_items WHERE id = ?').get(it.id), undefined);
 });
 
-test('named lists: park items for later, then add them back to the active list', async () => {
+test('named lists: park items for later, then add them back to the main list', async () => {
   clearList();
   t.db.prepare('DELETE FROM sublists').run();
   const anon = await t.req('POST', `/api/lists/${groceries.id}/sublists`, { body: { name: 'Later' } });
@@ -349,16 +350,24 @@ test('named lists: park items for later, then add them back to the active list',
   let list = await getList(bCookie);
   const activeTexts = list.groups.flatMap((g) => g.items.map((i) => i.text)).sort();
   assert.deepEqual(activeTexts, ['maito', 'peruna']);
-  assert.deepEqual(list.sublists.map((s) => [s.name, s.items.map((i) => i.text)]), [['Later', ['peruna']], ['Joulu', ['kinkku']]]);
-  assert.equal(list.sublists[0].items[0].qty, '2 kg');
+  assert.deepEqual(list.sublists.map((s) => [s.name, texts(s)]), [['Later', ['peruna']], ['Joulu', ['kinkku']]]);
+  assert.equal(list.sublists[0].groups[0].items[0].qty, '2 kg');
+
+  // Named lists have the same headings as the main list, and moving an item there teaches the word too
+  assert.equal(list.sublists[1].groups[0].name, 'Leikkeleet');
+  const headed = await patch(kinkku.item.id, { category_id: cat('Juustot') });
+  assert.equal(headed.json.item.sublist_id, joulu.id, 'stays on its list');
+  assert.equal((await getList()).sublists[1].groups[0].name, 'Juustot');
+  await t.req('POST', `/api/undo/${headed.json.undo}`, { cookie: aCookie, body: {} });
+  assert.equal((await patch(kinkku.item.id, { checked: true })).status, 400, 'ticking is for the main list');
 
   // Shopping done leaves named lists alone
   await patch(maito.id, { checked: true });
   assert.equal((await t.req('POST', `/api/lists/${groceries.id}/done`, { cookie: aCookie, body: {} })).status, 200);
   list = await getList();
-  assert.equal(list.sublists[0].items.length, 1);
+  assert.equal(texts(list.sublists[0]).length, 1);
 
-  // "Add all to active list": peruna is already active, so it is not doubled
+  // "Add all to main list": peruna is already active, so it is not doubled
   const act = await t.req('POST', `/api/sublists/${later.id}/activate`, { cookie: bCookie, body: {} });
   assert.equal(act.status, 200, act.text);
   assert.equal(act.json.moved, 0);
@@ -366,7 +375,7 @@ test('named lists: park items for later, then add them back to the active list',
   assert.equal((await t.req('POST', `/api/sublists/${joulu.id}/activate`, { cookie: aCookie, body: {} })).json.moved, 1);
   list = await getList();
   assert.ok(list.groups.flatMap((g) => g.items).some((i) => i.text === 'kinkku'));
-  assert.deepEqual(list.sublists.map((s) => s.items.length), [0, 0]);
+  assert.deepEqual(list.sublists.map((s) => texts(s).length), [0, 0]);
 
   // moving one back by hand
   await patch(kinkku.item.id, { sublist_id: joulu.id });

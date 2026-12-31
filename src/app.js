@@ -308,7 +308,7 @@ export function createApp({ db, config }) {
        WHERE i.list_id = ? AND i.checked = 0 AND i.id != ? AND i.sublist_id IS NOT ?`,
     ).all(listId, exceptId, sublistId);
     const hit = rows.find((r) => normalizeText(r.text) === key);
-    return hit ? hit.name ?? 'the active list' : null;
+    return hit ? hit.name ?? 'the main list' : null;
   };
   const ITEM_COLS = `i.id, i.text, i.qty, i.category_id, i.suggestion, i.checked, i.checked_at, i.created_at, i.sublist_id,
     a.name AS created_by_name, c.name AS checked_by_name`;
@@ -350,9 +350,9 @@ export function createApp({ db, config }) {
       return items.length ? [{ categoryId: null, name: null, items }] : [];
     };
     const groups = group(open);
-    // Named lists show as one flat list each, still in the store's walking order.
+    // Named lists are grouped the same way.
     const sublists = q('SELECT id, name FROM sublists WHERE list_id = ? ORDER BY position, id').all(list.id)
-      .map((s) => ({ ...s, items: group(all.filter((i) => i.sublist_id === s.id)).flatMap((g) => g.items) }));
+      .map((s) => ({ ...s, groups: group(all.filter((i) => i.sublist_id === s.id)) }));
     return { list: { ...list, sorted: Boolean(list.sorted) }, order, groups, checked, sublists };
   });
 
